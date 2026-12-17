@@ -1,0 +1,87 @@
+// Lista de livros de cada pessoa no Firestore: users/{uid}/books/{bookId}
+//
+// Um documento por livro, com o ID da Open Library como nome do documento
+// ("ol:OL27482W") e um resumo pequeno (título, autores, capa) mais o status.
+
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  onSnapshot,
+  serverTimestamp,
+  setDoc,
+} from 'firebase/firestore';
+import { db } from '../config/firebase.js';
+import { bookSnapshot, groupBooks, nextStatus } from './bookStatus.js';
+
+const booksCollection = (uid) => collection(db, 'users', uid, 'books');
+const bookRef = (uid, bookId) => doc(db, 'users', uid, 'books', bookId);
+
+/**
+ * Acompanha a lista da pessoa em tempo real (mudanças feitas no celular
+ * aparecem no computador na hora, e vice-versa).
+ *
+ * @param {string} uid
+ * @param {(lists: ReturnType<typeof groupBooks>) => void} onChange
+ * @param {(error: Error) => void} [onError]
+ * @returns {() => void} chame para parar de ouvir (ex.: ao sair da conta)
+ */
+export function watchMyBooks(uid, onChange, onError = console.error) {
+  return onSnapshot(
+    booksCollection(uid),
+    (snapshot) => {
+      const books = snapshot.docs.map((d) => {
+        // 'estimate': enquanto a escrita não chega ao servidor, usa a hora local
+        const data = d.data({ serverTimestamps: 'estimate' });
+        return {
+          id: d.id,
+          ...data,
+          addedAt: data.addedAt?.toDate() ?? null,
+          updatedAt: data.updatedAt?.toDate() ?? null,
+        };
+      });
+      onChange(groupBooks(books));
+    },
+    onError,
+  );
+}
+
+/**
+ * Muda o status de um livro. Cria o documento se for novo e apaga
+ * se ele não ficar em nenhuma lista.
+ *
+ * @param {string} uid
+ * @param {{ id: string, title: string, authors?: string[], coverId?: number|null, editionKey?: string|null }} book
+ *        livro da busca (searchBooks) ou da própria lista (watchMyBooks)
+ * @param {Partial<import('./bookStatus.js').Status>} patch ex.: { read: true }
+ */
+export async function setBookStatus(uid, book, patch) {
+  const ref = bookRef(uid, book.id);
+  const snap = await getDoc(ref);
+  const current = snap.exists() ? snap.data() : null;
+  const status = nextStatus(current, patch);
+
+  if (!status) {
+    if (current) await deleteDoc(ref);
+    return null;
+  }
+
+  await setDoc(ref, {
+    ...bookSnapshot(book),
+    ...status,
+    addedAt: current?.addedAt ?? serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  return status;
+}
+
+export const addToWishlist = (uid, book) => setBookStatus(uid, book, { wishlist: true });
+export const removeFromWishlist = (uid, book) => setBookStatus(uid, book, { wishlist: false });
+export const markOwned = (uid, book, owned = true) => setBookStatus(uid, book, { owned });
+export const markRead = (uid, book, read = true) => setBookStatus(uid, book, { read });
+
+/** Tira o livro de todas as listas. */
+export function removeBook(uid, bookId) {
+  return deleteDoc(bookRef(uid, bookId));
+}

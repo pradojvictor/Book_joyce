@@ -1,0 +1,207 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  coverUrl,
+  getBookDetails,
+  searchBooks,
+  toBookId,
+  toWorkKey,
+} from '../src/services/openLibrary.js';
+
+// Recorte de respostas reais da Open Library (dez/2026).
+const SEARCH_RESPONSE = {
+  numFound: 546,
+  docs: [
+    {
+      key: '/works/OL27482W',
+      title: 'The Hobbit',
+      author_name: ['J.R.R. Tolkien'],
+      cover_i: 14627509,
+      first_publish_year: 1937,
+      editions: {
+        docs: [{ key: '/books/OL43069192M', title: 'O Hobbit', language: ['por'], cover_i: 14849956 }],
+      },
+    },
+    {
+      key: '/works/OL219602W',
+      title: 'The Hobbit',
+      author_name: ['Charles Dixon', 'J.R.R. Tolkien'],
+      cover_i: 8406766,
+      first_publish_year: 1990,
+      editions: {
+        docs: [{ key: '/books/OL22039557M', title: 'The  Hobbit', language: ['eng'], cover_i: 8406778 }],
+      },
+    },
+    {
+      key: '/works/OL24141556W',
+      title: 'Torto Arado',
+      author_name: ['Itamar Vieira Junior', 'Itamar Vieira Júnior'],
+      cover_i: 12369648,
+    },
+    {
+      key: '/works/OL15450W',
+      title: 'Phantastes',
+      author_name: ['George MacDonald'],
+      cover_i: 14358814,
+      editions: { docs: [{ key: '/books/OL1M', title: 'Phantastes', language: ['por'] }] },
+    },
+  ],
+};
+
+function mockFetch(body, { ok = true, status = 200 } = {}) {
+  const fetch = vi.fn(async () => ({ ok, status, json: async () => body }));
+  vi.stubGlobal('fetch', fetch);
+  return fetch;
+}
+
+function calledUrl(fetch) {
+  return new URL(fetch.mock.calls[0][0]);
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe('searchBooks', () => {
+  it('busca só por gênero: mais lidos, só edições em português', async () => {
+    const fetch = mockFetch(SEARCH_RESPONSE);
+    await searchBooks({ subject: 'fantasy' });
+
+    const url = calledUrl(fetch);
+    expect(url.origin + url.pathname).toBe('https://openlibrary.org/search.json');
+    expect(url.searchParams.get('subject')).toBe('fantasy');
+    expect(url.searchParams.has('q')).toBe(false);
+    expect(url.searchParams.get('language')).toBe('por');
+    expect(url.searchParams.get('lang')).toBe('pt');
+    expect(url.searchParams.get('sort')).toBe('readinglog');
+    expect(url.searchParams.get('page')).toBe('1');
+    expect(url.searchParams.get('limit')).toBe('20');
+    expect(url.searchParams.get('fields')).toContain('editions.title');
+  });
+
+  it('busca por texto usa relevância e pode incluir livros sem edição em português', async () => {
+    const fetch = mockFetch(SEARCH_RESPONSE);
+    await searchBooks({ query: '  torto arado ', portugueseOnly: false, page: 3, limit: 10 });
+
+    const url = calledUrl(fetch);
+    expect(url.searchParams.get('q')).toBe('torto arado');
+    expect(url.searchParams.has('sort')).toBe(false);
+    expect(url.searchParams.has('language')).toBe(false);
+    expect(url.searchParams.get('lang')).toBe('pt');
+    expect(url.searchParams.get('page')).toBe('3');
+    expect(url.searchParams.get('limit')).toBe('10');
+  });
+
+  it('texto + gênero + ordem escolhida', async () => {
+    const fetch = mockFetch(SEARCH_RESPONSE);
+    await searchBooks({ query: 'dragão', subject: 'fantasy', sort: 'rating' });
+
+    const url = calledUrl(fetch);
+    expect(url.searchParams.get('q')).toBe('dragão');
+    expect(url.searchParams.get('subject')).toBe('fantasy');
+    expect(url.searchParams.get('sort')).toBe('rating');
+  });
+
+  it('usa título e capa da edição em português quando existe', async () => {
+    mockFetch(SEARCH_RESPONSE);
+    const { total, books } = await searchBooks({ subject: 'fantasy' });
+
+    expect(total).toBe(546);
+    expect(books[0]).toEqual({
+      id: 'ol:OL27482W',
+      workKey: 'OL27482W',
+      editionKey: 'OL43069192M',
+      title: 'O Hobbit',
+      originalTitle: 'The Hobbit',
+      authors: ['J.R.R. Tolkien'],
+      coverId: 14849956,
+      year: 1937,
+    });
+  });
+
+  it('ignora edição que não é em português', async () => {
+    mockFetch(SEARCH_RESPONSE);
+    const { books } = await searchBooks({ query: 'hobbit' });
+
+    expect(books[1].title).toBe('The Hobbit');
+    expect(books[1].editionKey).toBeNull();
+    expect(books[1].coverId).toBe(8406766);
+  });
+
+  it('sem edição: usa a obra; tira autor repetido com acento diferente', async () => {
+    mockFetch(SEARCH_RESPONSE);
+    const { books } = await searchBooks({ query: 'torto arado' });
+
+    expect(books[2].title).toBe('Torto Arado');
+    expect(books[2].authors).toEqual(['Itamar Vieira Junior']);
+    expect(books[2].year).toBeNull();
+  });
+
+  it('edição em português sem capa: usa a capa da obra', async () => {
+    mockFetch(SEARCH_RESPONSE);
+    const { books } = await searchBooks({ subject: 'fantasy' });
+
+    expect(books[3].coverId).toBe(14358814);
+  });
+
+  it('exige texto ou gênero', async () => {
+    const fetch = mockFetch(SEARCH_RESPONSE);
+    await expect(searchBooks({ query: '   ' })).rejects.toThrow('Informe um texto ou um gênero');
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('erro HTTP vira exceção', async () => {
+    mockFetch({}, { ok: false, status: 503 });
+    await expect(searchBooks({ subject: 'fantasy' })).rejects.toThrow('503');
+  });
+
+  it('repassa o AbortSignal para cancelar buscas antigas', async () => {
+    const fetch = mockFetch(SEARCH_RESPONSE);
+    const controller = new AbortController();
+    await searchBooks({ query: 'x', signal: controller.signal });
+    expect(fetch.mock.calls[0][1].signal).toBe(controller.signal);
+  });
+});
+
+describe('getBookDetails', () => {
+  it('aceita descrição como objeto { value }', async () => {
+    const fetch = mockFetch({
+      title: 'The Hobbit',
+      description: { type: '/type/text', value: 'Uma aventura.' },
+      subjects: ['Fantasy', 'Dragons'],
+      covers: [14627509, -1],
+    });
+    const details = await getBookDetails('ol:OL27482W');
+
+    expect(calledUrl(fetch).pathname).toBe('/works/OL27482W.json');
+    expect(details).toEqual({
+      id: 'ol:OL27482W',
+      title: 'The Hobbit',
+      description: 'Uma aventura.',
+      subjects: ['Fantasy', 'Dragons'],
+      coverIds: [14627509],
+    });
+  });
+
+  it('aceita descrição como texto ou ausente', async () => {
+    mockFetch({ title: 'A', description: 'Texto simples' });
+    expect((await getBookDetails('ol:OL1W')).description).toBe('Texto simples');
+
+    vi.unstubAllGlobals();
+    mockFetch({ title: 'B' });
+    expect((await getBookDetails('ol:OL2W')).description).toBe('');
+  });
+});
+
+describe('IDs e capas', () => {
+  it('converte entre ID salvo e chave da obra', () => {
+    expect(toBookId('/works/OL27482W')).toBe('ol:OL27482W');
+    expect(toBookId('OL27482W')).toBe('ol:OL27482W');
+    expect(toWorkKey('ol:OL27482W')).toBe('OL27482W');
+    expect(() => toWorkKey('gb:abc')).toThrow('inválido');
+  });
+
+  it('monta a URL da capa sem chamar a API', () => {
+    expect(coverUrl(14849956)).toBe('https://covers.openlibrary.org/b/id/14849956-M.jpg');
+    expect(coverUrl(14849956, 'L')).toBe('https://covers.openlibrary.org/b/id/14849956-L.jpg');
+    expect(coverUrl(null)).toBeNull();
+    expect(coverUrl(-1)).toBeNull();
+  });
+});

@@ -1,0 +1,25 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "dev",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": [
+        "vite",
+        "--port",
+        "5173",
+        "--strictPort"
+      ],
+      "port": 5173
+    },
+    {
+      "name": "dev-emulators",
+      "runtimeExecutable": "/bin/sh",
+      "runtimeArgs": [
+        "-c",
+        "J=/private/tmp/claude-501/s/398289425941/scratchpad/java25/jdk-25.0.5.1+2-jre/Contents/Home; if [ -d \"$J\" ]; then export JAVA_HOME=\"$J\" PATH=\"$J/bin:$PATH\"; fi; npm run dev:emulators"
+      ],
+      "port": 5180
+    }
+  ]
+}
