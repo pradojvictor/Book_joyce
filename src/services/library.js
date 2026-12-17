@@ -55,11 +55,16 @@ export function watchMyBooks(uid, onChange, onError = console.error) {
  * @param {{ id: string, title: string, authors?: string[], coverId?: number|null, editionKey?: string|null }} book
  *        livro da busca (searchBooks) ou da própria lista (watchMyBooks)
  * @param {Partial<import('./bookStatus.js').Status>} patch ex.: { read: true }
+ * @param {object|null} [current] estado atual, se já estiver em mãos (ex.: da lista do
+ *        watchMyBooks; null = livro ainda não está em nenhuma lista). Evita uma ida ao
+ *        servidor, então a tela responde na hora e funciona offline.
  */
-export async function setBookStatus(uid, book, patch) {
+export async function setBookStatus(uid, book, patch, current) {
   const ref = bookRef(uid, book.id);
-  const snap = await getDoc(ref);
-  const current = snap.exists() ? snap.data() : null;
+  if (current === undefined) {
+    const snap = await getDoc(ref);
+    current = snap.exists() ? snap.data() : null;
+  }
   const status = nextStatus(current, patch);
 
   if (!status) {

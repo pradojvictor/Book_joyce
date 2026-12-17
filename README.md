@@ -9,6 +9,13 @@ Site de livros com login Google: biblioteca (adquiridos), lidos, lista de desejo
 
 ```
 src/
+  App.jsx                 login → abas Biblioteca (#/), Desejos (#/desejos), Buscar (#/buscar)
+  pages/                  LibraryPage (mural de capas: lidos coloridos, não lidos em cinza),
+                          WishlistPage, SearchPage
+  components/             ficha do livro (BookSheet), botões Quero/Tenho/Já li, navegação,
+                          LibraryProvider (lista em tempo real + ações), avisos
+  hooks/                  useAuth, useHashTab, useBookSearch
+  styles.css              visual (papel e tinta; fontes Fraunces + Inter)
   config/firebase.js      inicializa Firebase (lê .env.local)
   services/openLibrary.js searchBooks, getBookDetails, coverUrl
   services/auth.js        signInWithGoogle, logout, watchUser

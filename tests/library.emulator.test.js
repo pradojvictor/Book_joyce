@@ -138,6 +138,19 @@ describe('lista da pessoa logada', () => {
     expect(updated.byId.get(HOBBIT.id)).toMatchObject({ owned: true, read: true, wishlist: false });
   });
 
+  it('com o estado já em mãos (como a tela faz), não precisa ler do servidor', async () => {
+    const lists = await watcher.until((l) => l.read.length === 1);
+    const current = lists.byId.get(HOBBIT.id);
+
+    await setBookStatus(alice.uid, current, { read: false }, current);
+    const updated = await watcher.until((l) => l.read.length === 0);
+    expect(updated.byId.get(HOBBIT.id)).toMatchObject({ owned: true, read: false });
+    expect(updated.byId.get(HOBBIT.id).addedAt.getTime()).toBe(current.addedAt.getTime());
+
+    await setBookStatus(alice.uid, current, { read: true }, updated.byId.get(HOBBIT.id));
+    await watcher.until((l) => l.read.length === 1);
+  });
+
   it('tirar da lista de desejos o único status apaga o documento', async () => {
     await addToWishlist(alice.uid, TORTO_ARADO);
     await watcher.until((l) => l.wishlist.length === 1);
