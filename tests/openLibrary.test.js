@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  cleanDescription,
   coverUrl,
   getBookDetails,
+  isBrazilianEdition,
   searchBooks,
   toBookId,
   toWorkKey,
@@ -160,33 +162,128 @@ describe('searchBooks', () => {
   });
 });
 
+// Responde cada URL da Open Library com um objeto diferente (404 se não estiver na lista).
+function mockRoutes(routes) {
+  const fetch = vi.fn(async (url) => {
+    const path = new URL(url).pathname;
+    if (!(path in routes)) return { ok: false, status: 404, json: async () => ({}) };
+    return { ok: true, status: 200, json: async () => routes[path] };
+  });
+  vi.stubGlobal('fetch', fetch);
+  return fetch;
+}
+
+const EN_TEXT =
+  'The Hobbit is a tale of high adventure, undertaken by a company of dwarves in search of the treasure that was stolen.';
+const PT_TEXT = 'Bilbo Bolseiro era um dos mais respeitáveis hobbits de todo o Condado, até que um dia a sua vida mudou.';
+const PT_TEXT_2 = 'Uma aventura que começa no Condado e não termina como ele esperava, com dragões e anões.';
+
+const por = [{ key: '/languages/por' }];
+const edition = (overrides) => ({ languages: por, ...overrides });
+
 describe('getBookDetails', () => {
-  it('aceita descrição como objeto { value }', async () => {
-    const fetch = mockFetch({
-      title: 'The Hobbit',
-      description: { type: '/type/text', value: 'Uma aventura.' },
-      subjects: ['Fantasy', 'Dragons'],
-      covers: [14627509, -1],
+  it('assuntos, capas e descrição em objeto { value }', async () => {
+    const fetch = mockRoutes({
+      '/works/OL27482W.json': {
+        title: 'The Hobbit',
+        description: { type: '/type/text', value: PT_TEXT },
+        subjects: ['Fantasy', 'Dragons'],
+        covers: [14627509, -1],
+      },
     });
     const details = await getBookDetails('ol:OL27482W');
 
-    expect(calledUrl(fetch).pathname).toBe('/works/OL27482W.json');
+    expect(new URL(fetch.mock.calls[0][0]).pathname).toBe('/works/OL27482W.json');
     expect(details).toEqual({
       id: 'ol:OL27482W',
       title: 'The Hobbit',
-      description: 'Uma aventura.',
+      description: PT_TEXT,
+      descriptionLang: 'pt',
       subjects: ['Fantasy', 'Dragons'],
       coverIds: [14627509],
     });
   });
 
-  it('aceita descrição como texto ou ausente', async () => {
-    mockFetch({ title: 'A', description: 'Texto simples' });
-    expect((await getBookDetails('ol:OL1W')).description).toBe('Texto simples');
+  it('1º: sinopse da edição brasileira escolhida na busca', async () => {
+    const fetch = mockRoutes({
+      '/works/OL27482W.json': { title: 'The Hobbit', description: EN_TEXT },
+      '/books/OL43069192M.json': edition({ description: PT_TEXT, isbn_13: ['9788595086081'] }),
+    });
+    const details = await getBookDetails('ol:OL27482W', { editionKey: 'OL43069192M' });
 
-    vi.unstubAllGlobals();
-    mockFetch({ title: 'B' });
-    expect((await getBookDetails('ol:OL2W')).description).toBe('');
+    expect(details.description).toBe(PT_TEXT);
+    expect(details.descriptionLang).toBe('pt');
+    expect(fetch.mock.calls.some(([u]) => u.includes('/editions.json'))).toBe(false); // nem precisou
+  });
+
+  it('2º: sinopse da obra que já está em português', async () => {
+    mockRoutes({ '/works/OL24141556W.json': { title: 'Torto Arado', description: PT_TEXT } });
+    const details = await getBookDetails('ol:OL24141556W');
+    expect(details).toMatchObject({ description: PT_TEXT, descriptionLang: 'pt' });
+  });
+
+  it('3º: outra edição brasileira, antes de edição de Portugal', async () => {
+    mockRoutes({
+      '/works/OL27482W.json': { title: 'The Hobbit', description: EN_TEXT },
+      '/books/OL1M.json': edition({ description: PT_TEXT_2, isbn_13: ['9789722365543'] }), // Portugal
+      '/works/OL27482W/editions.json': {
+        entries: [
+          edition({ description: 'Ignorada: edição em português com sinopse em inglês. ' + EN_TEXT, isbn_13: ['9788532511010'] }),
+          { languages: [{ key: '/languages/eng' }], description: EN_TEXT },
+          edition({ description: { value: PT_TEXT }, isbn_10: ['8595086087'] }), // Brasil
+        ],
+      },
+    });
+    const details = await getBookDetails('ol:OL27482W', { editionKey: 'OL1M' });
+    expect(details).toMatchObject({ description: PT_TEXT, descriptionLang: 'pt' });
+  });
+
+  it('4º: edição em português de Portugal quando não há do Brasil', async () => {
+    mockRoutes({
+      '/works/OL27482W.json': { title: 'The Hobbit', description: EN_TEXT },
+      '/books/OL1M.json': edition({ description: PT_TEXT_2, isbn_13: ['9789722365543'] }),
+      '/works/OL27482W/editions.json': { entries: [] },
+    });
+    const details = await getBookDetails('ol:OL27482W', { editionKey: 'OL1M' });
+    expect(details).toMatchObject({ description: PT_TEXT_2, descriptionLang: 'pt' });
+  });
+
+  it('5º: só em inglês → descriptionLang "en" (a tela traduz)', async () => {
+    mockRoutes({
+      '/works/OL82563W.json': { title: 'Harry Potter', description: EN_TEXT },
+      '/works/OL82563W/editions.json': { entries: [edition({ isbn_13: ['9788532530783'] })] },
+    });
+    const details = await getBookDetails('ol:OL82563W', { editionKey: 'OL404M' }); // edição some (404)
+    expect(details).toMatchObject({ description: EN_TEXT, descriptionLang: 'en' });
+  });
+
+  it('sem sinopse nenhuma', async () => {
+    mockRoutes({ '/works/OL2W.json': { title: 'B' }, '/works/OL2W/editions.json': { entries: [] } });
+    expect(await getBookDetails('ol:OL2W')).toMatchObject({ description: '', descriptionLang: null });
+  });
+
+  it('se a lista de edições falhar, segue com a sinopse da obra', async () => {
+    mockRoutes({ '/works/OL3W.json': { title: 'C', description: EN_TEXT } });
+    expect(await getBookDetails('ol:OL3W')).toMatchObject({ description: EN_TEXT, descriptionLang: 'en' });
+  });
+});
+
+describe('cleanDescription e edição brasileira', () => {
+  it('tira notas de fonte, links e negrito', () => {
+    expect(cleanDescription("[Publishing House's site] Primeiro volume da saga.")).toBe('Primeiro volume da saga.');
+    expect(cleanDescription('Veja [o site](https://x.com) ([source][1])\n\n[1]: https://x.com')).toBe('Veja o site');
+    expect(cleanDescription('***A Game of Thrones*** is the first.\n----------\nContains: x')).toBe(
+      'A Game of Thrones is the first.',
+    );
+  });
+
+  it('reconhece ISBN e país do Brasil', () => {
+    expect(isBrazilianEdition({ isbn_13: ['978-85-325-1101-0'] })).toBe(true);
+    expect(isBrazilianEdition({ isbn_13: ['9786586733501'] })).toBe(true);
+    expect(isBrazilianEdition({ isbn_10: ['8595086087'] })).toBe(true);
+    expect(isBrazilianEdition({ publish_country: 'bl ' })).toBe(true);
+    expect(isBrazilianEdition({ isbn_13: ['9789722365543'] })).toBe(false);
+    expect(isBrazilianEdition({})).toBe(false);
   });
 });
 

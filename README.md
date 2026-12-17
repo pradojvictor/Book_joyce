@@ -26,6 +26,13 @@ firestore.rules           cada pessoa só acessa users/{uid}/books
 tests/                    *.test.js rodam com `npm test`; *.rules.test.js e *.emulator.test.js precisam dos emuladores
 ```
 
+**Sinopse em português:** a ficha do livro procura primeiro uma sinopse original em português
+(edição brasileira escolhida na busca → sinopse da obra, se já estiver em português → outra edição
+brasileira → edição de Portugal). Se só houver em inglês, traduz com o
+[MyMemory](https://mymemory.translated.net) (grátis, sem chave; ~5 mil caracteres por dia por
+conexão) e guarda a tradução no aparelho (`localStorage`, chave `traducao:v1:<id>`).
+Código em `src/services/openLibrary.js` (`getBookDetails`) e `src/services/translate.js`.
+
 Cada livro salvo é um documento `users/{uid}/books/ol:OL27482W` com
 `title, authors, coverId, editionKey, owned, read, wishlist, addedAt, updatedAt`.
 A capa sai do `coverId` (`coverUrl()`), sem chamar a API.

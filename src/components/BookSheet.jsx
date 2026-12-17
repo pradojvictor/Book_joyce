@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { bookPageUrl, getBookDetails } from '../services/openLibrary.js';
+import { getCachedTranslation, TranslationQuotaError, translateDescription } from '../services/translate.js';
 import { authorsText } from '../lib/text.js';
 import { BookCover } from './BookCover.jsx';
 import { Icon } from './Icon.jsx';
@@ -9,7 +10,7 @@ import { StatusButtons } from './StatusButtons.jsx';
 // Sinopses já carregadas nesta visita (não busca de novo ao reabrir o livro).
 const detailsCache = new Map();
 
-function useBookDetails(id) {
+function useBookDetails(id, editionKey) {
   const [state, setState] = useState(() =>
     detailsCache.has(id) ? { status: 'done', data: detailsCache.get(id) } : { status: 'loading', data: null },
   );
@@ -21,7 +22,7 @@ function useBookDetails(id) {
     }
     const controller = new AbortController();
     setState({ status: 'loading', data: null });
-    getBookDetails(id, { signal: controller.signal })
+    getBookDetails(id, { editionKey, signal: controller.signal })
       .then((data) => {
         detailsCache.set(id, data);
         setState({ status: 'done', data });
@@ -30,19 +31,56 @@ function useBookDetails(id) {
         if (error.name !== 'AbortError') setState({ status: 'error', data: null });
       });
     return () => controller.abort();
-  }, [id]);
+  }, [id, editionKey]);
 
   return state;
 }
 
-// As sinopses da Open Library às vezes trazem links em markdown e notas de fonte.
-function cleanDescription(text) {
-  return text
-    .split(/\n-{3,}/)[0]
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-    .replace(/^\s*\[\d+\]:.*$/gm, '')
-    .replace(/\(\[source\]\[\d+\]\)/gi, '')
-    .trim();
+/**
+ * Sinopse em português: a original, quando a Open Library tem,
+ * ou uma tradução automática da sinopse em inglês.
+ */
+function usePortugueseDescription(id, details) {
+  const source = details.status === 'done' ? details.data.description : '';
+  const needsTranslation = Boolean(source) && details.data?.descriptionLang === 'en';
+  const [attempt, setAttempt] = useState(0);
+  const [translation, setTranslation] = useState(() =>
+    needsTranslation ? cachedState(id, source) : { status: 'idle' },
+  );
+
+  useEffect(() => {
+    if (!needsTranslation) {
+      setTranslation({ status: 'idle' });
+      return undefined;
+    }
+    const cached = cachedState(id, source);
+    if (cached.status === 'done') {
+      setTranslation(cached);
+      return undefined;
+    }
+    const controller = new AbortController();
+    setTranslation({ status: 'loading' });
+    translateDescription(id, source, { signal: controller.signal })
+      .then((text) => setTranslation({ status: 'done', text }))
+      .catch((error) => {
+        if (error.name === 'AbortError') return;
+        console.error(error);
+        setTranslation({ status: 'error', quota: error instanceof TranslationQuotaError });
+      });
+    return () => controller.abort();
+  }, [id, source, needsTranslation, attempt]);
+
+  return {
+    source,
+    needsTranslation,
+    translation,
+    retry: () => setAttempt((n) => n + 1),
+  };
+}
+
+function cachedState(id, source) {
+  const text = getCachedTranslation(id, source);
+  return text ? { status: 'done', text } : { status: 'loading' };
 }
 
 function cleanSubjects(subjects) {
@@ -76,13 +114,10 @@ function SheetContent({ book, close }) {
   const { lists, remove } = useLibrary();
   const saved = lists.byId.get(book.id);
   const shown = saved ? { ...book, ...saved } : book;
-  const details = useBookDetails(book.id);
-  const [expanded, setExpanded] = useState(false);
-
-  const originalTitle = shown.originalTitle || details.data?.title;
-  const description = details.data?.description ? cleanDescription(details.data.description) : '';
-  const long = description.length > 480;
+  const details = useBookDetails(book.id, shown.editionKey);
+  const synopsis = usePortugueseDescription(book.id, details);
   const subjects = details.data ? cleanSubjects(details.data.subjects) : [];
+  const originalTitle = shown.originalTitle || details.data?.title;
 
   return (
     <div className="sheet__inner">
@@ -107,17 +142,8 @@ function SheetContent({ book, close }) {
         <div className="sheet__description">
           {details.status === 'loading' && <p className="muted">Carregando sinopse…</p>}
           {details.status === 'error' && <p className="muted">Não deu para carregar a sinopse agora.</p>}
-          {details.status === 'done' && !description && <p className="muted">Sem sinopse na Open Library.</p>}
-          {description && (
-            <>
-              <p className={long && !expanded ? 'is-clamped' : undefined}>{description}</p>
-              {long && (
-                <button type="button" className="link-btn" onClick={() => setExpanded((v) => !v)}>
-                  {expanded ? 'Mostrar menos' : 'Ler mais'}
-                </button>
-              )}
-            </>
-          )}
+          {details.status === 'done' && !synopsis.source && <p className="muted">Sem sinopse na Open Library.</p>}
+          {synopsis.source && <Synopsis key={book.id} {...synopsis} />}
         </div>
 
         {subjects.length > 0 && (
@@ -148,5 +174,59 @@ function SheetContent({ book, close }) {
         </div>
       </div>
     </div>
+  );
+}
+
+function Synopsis({ source, needsTranslation, translation, retry }) {
+  const [expanded, setExpanded] = useState(false);
+  const [showOriginal, setShowOriginal] = useState(false);
+
+  if (needsTranslation && translation.status === 'loading') {
+    return (
+      <div className="synopsis-loading" aria-busy="true">
+        <p className="muted">Traduzindo a sinopse para o português…</p>
+        <span />
+        <span />
+        <span />
+      </div>
+    );
+  }
+
+  const translated = needsTranslation && translation.status === 'done';
+  const failed = needsTranslation && translation.status === 'error';
+  const text = translated && !showOriginal ? translation.text : source;
+  const long = text.length > 480;
+
+  return (
+    <>
+      <p className={long && !expanded ? 'is-clamped' : undefined} lang={needsTranslation && (showOriginal || !translated) ? 'en' : undefined}>
+        {text}
+      </p>
+      {long && (
+        <button type="button" className="link-btn" onClick={() => setExpanded((v) => !v)}>
+          {expanded ? 'Mostrar menos' : 'Ler mais'}
+        </button>
+      )}
+      {translated && (
+        <p className="synopsis-note">
+          {showOriginal ? 'Sinopse original em inglês' : 'Tradução automática'} ·{' '}
+          <button type="button" className="link-btn" onClick={() => setShowOriginal((v) => !v)}>
+            {showOriginal ? 'Ver em português' : 'Ver original'}
+          </button>
+        </p>
+      )}
+      {failed && (
+        <p className="synopsis-note">
+          {translation.quota
+            ? 'Sinopse em inglês: o limite diário da tradução gratuita acabou neste aparelho. Amanhã volta.'
+            : 'Sinopse em inglês: não deu para traduzir agora.'}{' '}
+          {!translation.quota && (
+            <button type="button" className="link-btn" onClick={retry}>
+              Tentar de novo
+            </button>
+          )}
+        </p>
+      )}
+    </>
   );
 }

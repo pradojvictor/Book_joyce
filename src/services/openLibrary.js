@@ -1,6 +1,8 @@
 // Busca de livros na Open Library (https://openlibrary.org/dev/docs/api/search).
 // Grátis, sem chave e com CORS liberado: dá para chamar direto do navegador.
 
+import { detectLanguage } from '../lib/language.js';
+
 const BASE_URL = 'https://openlibrary.org';
 const COVERS_URL = 'https://covers.openlibrary.org';
 const ID_PREFIX = 'ol:';
@@ -88,22 +90,93 @@ export async function searchBooks({
  * Detalhes extras de um livro (sinopse, assuntos). Use na tela de detalhe;
  * as listas não precisam disso porque guardam título/autor/capa no Firestore.
  *
+ * A sinopse da obra costuma estar em inglês, então procura primeiro uma em português,
+ * nesta ordem:
+ *   1. a edição brasileira escolhida na busca (editionKey)
+ *   2. a sinopse da obra, se já estiver em português
+ *   3. outra edição brasileira da obra (primeira página de edições)
+ *   4. qualquer edição em português (ex.: de Portugal)
+ *   5. a sinopse da obra em inglês: descriptionLang 'en' (a tela traduz)
+ *
  * @param {string} id ex.: "ol:OL27482W"
- * @param {{ signal?: AbortSignal }} [options]
- * @returns {Promise<{ id: string, title: string, description: string, subjects: string[], coverIds: number[] }>}
+ * @param {{ editionKey?: string|null, signal?: AbortSignal }} [options]
+ * @returns {Promise<{ id: string, title: string, description: string,
+ *   descriptionLang: 'pt'|'en'|'unknown'|null, subjects: string[], coverIds: number[] }>}
  */
-export async function getBookDetails(id, { signal } = {}) {
+export async function getBookDetails(id, { editionKey, signal } = {}) {
   const workKey = toWorkKey(id);
-  const work = await getJson(`${BASE_URL}/works/${workKey}.json`, signal);
-  const description =
-    typeof work.description === 'string' ? work.description : work.description?.value ?? '';
+  const [work, edition] = await Promise.all([
+    getJson(`${BASE_URL}/works/${workKey}.json`, signal),
+    editionKey ? getOptionalJson(`${BASE_URL}/books/${editionKey}.json`, signal) : null,
+  ]);
+  const { description, descriptionLang } = await pickDescription({ workKey, work, edition, signal });
+
   return {
     id: toBookId(workKey),
     title: work.title ?? '',
     description,
+    descriptionLang,
     subjects: (work.subjects ?? []).slice(0, 15),
     coverIds: (work.covers ?? []).filter((c) => c > 0),
   };
+}
+
+/**
+ * Limpa sinopses da Open Library: links em markdown, notas de fonte
+ * ("[Publishing House's site]", "([source][1])") e o que vem depois de "----".
+ */
+export function cleanDescription(text) {
+  return (text ?? '')
+    .split(/\n\s*-{3,}/)[0]
+    .replace(/^\s*\[[^\]\n]{1,60}\]\s*/, '')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/^\s*\[\d+\]:.*$/gm, '')
+    .replace(/\(\[source\]\[\d+\]\)/gi, '')
+    .replace(/\*{2,3}([^*]+)\*{2,3}/g, '$1')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+async function pickDescription({ workKey, work, edition, signal }) {
+  const workText = cleanDescription(descriptionOf(work));
+  const workLang = detectLanguage(workText);
+  const editionText = edition && isPortugueseEdition(edition) ? portugueseDescriptionOf(edition) : '';
+
+  if (editionText && isBrazilianEdition(edition)) return { description: editionText, descriptionLang: 'pt' };
+  if (workText && workLang === 'pt') return { description: workText, descriptionLang: 'pt' };
+
+  // Outras edições em português da mesma obra (até 100, numa chamada só).
+  const page = await getOptionalJson(`${BASE_URL}/works/${workKey}/editions.json?limit=100`, signal);
+  const others = (page?.entries ?? []).filter((e) => isPortugueseEdition(e) && portugueseDescriptionOf(e));
+  const brazilian = others.find(isBrazilianEdition);
+
+  if (brazilian) return { description: portugueseDescriptionOf(brazilian), descriptionLang: 'pt' };
+  if (editionText) return { description: editionText, descriptionLang: 'pt' };
+  if (others.length) return { description: portugueseDescriptionOf(others[0]), descriptionLang: 'pt' };
+  if (workText) return { description: workText, descriptionLang: workLang };
+  return { description: '', descriptionLang: null };
+}
+
+function descriptionOf(record) {
+  const d = record?.description;
+  return (typeof d === 'string' ? d : d?.value ?? '').trim();
+}
+
+// Edição marcada como português às vezes traz a sinopse em inglês: essa não serve.
+function portugueseDescriptionOf(edition) {
+  const text = cleanDescription(descriptionOf(edition));
+  return text && detectLanguage(text) !== 'en' ? text : '';
+}
+
+function isPortugueseEdition(edition) {
+  return (edition.languages ?? []).some((l) => l.key === '/languages/por');
+}
+
+// ISBN do Brasil: 978-85 / 978-65 (ISBN-10 começando com 85), ou país "bl" (código MARC).
+export function isBrazilianEdition(edition) {
+  if (edition.publish_country?.trim() === 'bl') return true;
+  const isbns = [...(edition.isbn_13 ?? []), ...(edition.isbn_10 ?? [])].map((i) => i.replace(/[^0-9X]/gi, ''));
+  return isbns.some((i) => /^978(85|65)/.test(i) || (i.length === 10 && i.startsWith('85')));
 }
 
 /**
@@ -173,4 +246,14 @@ async function getJson(url, signal) {
     throw new Error(`Open Library respondeu ${res.status} para ${url}`);
   }
   return res.json();
+}
+
+// Para dados opcionais: se falhar (menos quando cancelado), segue sem eles.
+async function getOptionalJson(url, signal) {
+  try {
+    return await getJson(url, signal);
+  } catch (error) {
+    if (error.name === 'AbortError') throw error;
+    return null;
+  }
 }
