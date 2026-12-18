@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { logout } from '../services/auth.js';
 import { tabHref } from '../hooks/useHashTab.js';
 import { Icon } from './Icon.jsx';
+import { LampPull } from './LampPull.jsx';
 import { useLibrary } from './LibraryProvider.jsx';
 
 function useTabs() {
@@ -30,6 +31,7 @@ export function TopBar({ tab }) {
           </a>
         ))}
       </nav>
+      <LampPull />
       <AccountMenu />
     </header>
   );

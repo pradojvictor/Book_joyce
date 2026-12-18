@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { BookSheet } from './components/BookSheet.jsx';
 import { LibraryProvider } from './components/LibraryProvider.jsx';
 import { LoginScreen } from './components/LoginScreen.jsx';
@@ -35,11 +35,6 @@ export default function App() {
 function Shell() {
   const [tab] = useHashTab();
   const [openBook, setOpenBook] = useState(null);
-
-  // A cor de fundo da página acompanha a aba (escura na biblioteca).
-  useEffect(() => {
-    document.documentElement.dataset.tab = tab;
-  }, [tab]);
 
   // As três abas ficam montadas: trocar de aba não perde a busca nem a rolagem das capas.
   return (

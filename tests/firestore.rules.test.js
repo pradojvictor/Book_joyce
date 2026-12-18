@@ -72,6 +72,25 @@ describe('dona da lista', () => {
   it('livro sem capa nem edição em português', async () => {
     await assertSucceeds(setDoc(bookPath(alice()), validBook({ coverId: null, editionKey: null })));
   });
+
+  it('livro do Google Books, com capa do Google', async () => {
+    const db = alice();
+    const cover = 'https://books.google.com/books/content?id=abcDEF123_-x&printsec=frontcover&img=1&zoom=1&source=gbs_api';
+    const gbBook = validBook({ coverId: null, editionKey: null, coverUrl: cover });
+    await assertSucceeds(setDoc(bookPath(db, 'alice', 'gb:abcDEF123_-x'), gbBook));
+    await assertSucceeds(setDoc(bookPath(db, 'alice', 'ol:OL1W'), validBook({ coverId: null, coverUrl: cover })));
+    await assertSucceeds(setDoc(bookPath(db, 'alice', 'ol:OL2W'), validBook({ coverUrl: null })));
+  });
+
+  it('recusa capa de outro site e ID do Google inválido', async () => {
+    const db = alice();
+    await assertFails(setDoc(bookPath(db), validBook({ coverUrl: 'https://evil.example/x.jpg' })));
+    await assertFails(setDoc(bookPath(db), validBook({ coverUrl: 'http://books.google.com/books/content?id=a' })));
+    await assertFails(setDoc(bookPath(db), validBook({ coverUrl: 42 })));
+    await assertFails(setDoc(bookPath(db, 'alice', 'gb:abc$def12'), validBook({ editionKey: null })));
+    await assertFails(setDoc(bookPath(db, 'alice', 'gb:abc'), validBook({ editionKey: null })));
+    await assertFails(setDoc(bookPath(db, 'alice', 'xx:abcDEF123'), validBook({ editionKey: null })));
+  });
 });
 
 describe('outras pessoas', () => {

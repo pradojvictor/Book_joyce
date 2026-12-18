@@ -1,7 +1,7 @@
 // Busca de livros na Open Library (https://openlibrary.org/dev/docs/api/search).
 // Grátis, sem chave e com CORS liberado: dá para chamar direto do navegador.
 
-import { detectLanguage } from '../lib/language.js';
+import { detectLanguage, toLanguageCode } from '../lib/language.js';
 
 const BASE_URL = 'https://openlibrary.org';
 const COVERS_URL = 'https://covers.openlibrary.org';
@@ -15,6 +15,7 @@ const SEARCH_FIELDS = [
   'author_name',
   'cover_i',
   'first_publish_year',
+  'language',
   'editions',
   'editions.key',
   'editions.title',
@@ -101,7 +102,9 @@ export async function searchBooks({
  * @param {string} id ex.: "ol:OL27482W"
  * @param {{ editionKey?: string|null, signal?: AbortSignal }} [options]
  * @returns {Promise<{ id: string, title: string, description: string,
- *   descriptionLang: 'pt'|'en'|'unknown'|null, subjects: string[], coverIds: number[] }>}
+ *   descriptionLang: 'pt'|'en'|'unknown'|null,
+ *   descriptionOrigin: 'brazil'|'work'|'pt-other'|'original'|null,
+ *   isbns: string[], subjects: string[], coverIds: number[] }>}
  */
 export async function getBookDetails(id, { editionKey, signal } = {}) {
   const workKey = toWorkKey(id);
@@ -109,13 +112,19 @@ export async function getBookDetails(id, { editionKey, signal } = {}) {
     getJson(`${BASE_URL}/works/${workKey}.json`, signal),
     editionKey ? getOptionalJson(`${BASE_URL}/books/${editionKey}.json`, signal) : null,
   ]);
-  const { description, descriptionLang } = await pickDescription({ workKey, work, edition, signal });
+  const { description, descriptionLang, descriptionOrigin } = await pickDescription({ workKey, work, edition, signal });
+  const isbns =
+    edition && isPortugueseEdition(edition)
+      ? [...(edition.isbn_13 ?? []), ...(edition.isbn_10 ?? [])].map((i) => i.replace(/[^0-9X]/gi, ''))
+      : [];
 
   return {
     id: toBookId(workKey),
     title: work.title ?? '',
     description,
     descriptionLang,
+    descriptionOrigin,
+    isbns,
     subjects: (work.subjects ?? []).slice(0, 15),
     coverIds: (work.covers ?? []).filter((c) => c > 0),
   };
@@ -142,19 +151,22 @@ async function pickDescription({ workKey, work, edition, signal }) {
   const workLang = detectLanguage(workText);
   const editionText = edition && isPortugueseEdition(edition) ? portugueseDescriptionOf(edition) : '';
 
-  if (editionText && isBrazilianEdition(edition)) return { description: editionText, descriptionLang: 'pt' };
-  if (workText && workLang === 'pt') return { description: workText, descriptionLang: 'pt' };
+  const found = (description, descriptionLang, descriptionOrigin) => ({ description, descriptionLang, descriptionOrigin });
+
+  if (editionText && isBrazilianEdition(edition)) return found(editionText, 'pt', 'brazil');
+  if (workText && workLang === 'pt') return found(workText, 'pt', 'work');
 
   // Outras edições em português da mesma obra (até 100, numa chamada só).
   const page = await getOptionalJson(`${BASE_URL}/works/${workKey}/editions.json?limit=100`, signal);
   const others = (page?.entries ?? []).filter((e) => isPortugueseEdition(e) && portugueseDescriptionOf(e));
   const brazilian = others.find(isBrazilianEdition);
 
-  if (brazilian) return { description: portugueseDescriptionOf(brazilian), descriptionLang: 'pt' };
-  if (editionText) return { description: editionText, descriptionLang: 'pt' };
-  if (others.length) return { description: portugueseDescriptionOf(others[0]), descriptionLang: 'pt' };
-  if (workText) return { description: workText, descriptionLang: workLang };
-  return { description: '', descriptionLang: null };
+  if (brazilian) return found(portugueseDescriptionOf(brazilian), 'pt', 'brazil');
+  // em português, mas sem sinal de ser do Brasil (muitas vezes de Portugal)
+  if (editionText) return found(editionText, 'pt', 'pt-other');
+  if (others.length) return found(portugueseDescriptionOf(others[0]), 'pt', 'pt-other');
+  if (workText) return found(workText, workLang, 'original');
+  return found('', null, null);
 }
 
 function descriptionOf(record) {
@@ -226,7 +238,15 @@ function toBook(doc) {
     authors: dedupe(doc.author_name ?? []),
     coverId: ptEdition?.cover_i ?? doc.cover_i ?? null,
     year: doc.first_publish_year ?? null,
+    language: bookLanguage(doc.language, ptEdition),
   };
+}
+
+// Idioma que o livro tem para ler: português se houver edição; senão inglês, se houver; senão o primeiro.
+function bookLanguage(languages = [], ptEdition) {
+  if (ptEdition || languages.includes('por')) return 'pt';
+  if (languages.includes('eng')) return 'en';
+  return languages.map(toLanguageCode).find(Boolean) ?? null;
 }
 
 // A Open Library às vezes repete o autor com grafia diferente ("Junior" / "Júnior").

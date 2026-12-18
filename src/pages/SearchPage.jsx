@@ -2,18 +2,20 @@ import { useId, useState } from 'react';
 import { BookCover } from '../components/BookCover.jsx';
 import { Icon } from '../components/Icon.jsx';
 import { StatusButtons } from '../components/StatusButtons.jsx';
+import { Switch } from '../components/Switch.jsx';
 import { GENRES, SORT_OPTIONS } from '../data/genres.js';
 import { useBookSearch } from '../hooks/useBookSearch.js';
+import { languageName } from '../lib/language.js';
 import { authorsText, plural } from '../lib/text.js';
 
 export function SearchPage({ hidden, onOpenBook }) {
   const [query, setQuery] = useState('');
   const [subject, setSubject] = useState('');
   const [sort, setSort] = useState(null); // null = automático
-  const [portugueseOnly, setPortugueseOnly] = useState(true);
+  const [otherLanguages, setOtherLanguages] = useState(false);
   const sortId = useId();
 
-  const search = useBookSearch({ query, subject, sort, portugueseOnly });
+  const search = useBookSearch({ query, subject, sort, otherLanguages });
   const autoSort = query.trim() ? 'relevance' : 'readinglog';
   const genreLabel = GENRES.find((g) => g.subject === subject)?.label;
 
@@ -65,20 +67,34 @@ export function SearchPage({ hidden, onOpenBook }) {
               </option>
             ))}
           </select>
-          <label className="checkbox">
-            <input type="checkbox" checked={portugueseOnly} onChange={(e) => setPortugueseOnly(e.target.checked)} />
-            Só com edição em português
-          </label>
+          <Switch
+            checked={otherLanguages}
+            onChange={setOtherLanguages}
+            icon="globe"
+            label="Outros idiomas"
+            hint={otherLanguages ? 'inglês primeiro' : 'só em português'}
+          />
         </div>
       </form>
 
-      <SearchResults search={search} genreLabel={genreLabel} onOpenBook={onOpenBook} />
+      <SearchResults
+        search={search}
+        query={query.trim()}
+        genreLabel={genreLabel}
+        onOpenBook={onOpenBook}
+        onTryOtherLanguages={() => setOtherLanguages(true)}
+      />
     </section>
   );
 }
 
-function SearchResults({ search, genreLabel, onOpenBook }) {
-  const { status, books, total, error, hasMore, loadMore, retry, moreError } = search;
+function SearchResults({ search, query, genreLabel, onOpenBook, onTryOtherLanguages }) {
+  const { status, books, total, approximate, error, hasMore, loadMore, retry, moreError, scope, fallback } = search;
+  const tryOther = (
+    <button type="button" className="link-btn" onClick={onTryOtherLanguages}>
+      Buscar em outros idiomas
+    </button>
+  );
 
   if (status === 'idle') {
     return (
@@ -94,7 +110,7 @@ function SearchResults({ search, genreLabel, onOpenBook }) {
     return (
       <div className="empty" role="alert">
         <h2>A busca falhou</h2>
-        <p>A Open Library não respondeu ({error?.message}).</p>
+        <p>Os sites de livros não responderam ({error?.message}).</p>
         <button type="button" className="btn" onClick={retry}>
           Tentar de novo
         </button>
@@ -117,25 +133,52 @@ function SearchResults({ search, genreLabel, onOpenBook }) {
   }
 
   if (books.length === 0) {
-    return (
+    return scope === 'all' ? (
       <div className="empty">
+        <Icon name="globe" size={36} />
         <h2>Nada encontrado</h2>
-        <p>Tente outro termo, outro gênero ou desmarque “Só com edição em português”.</p>
+        <p>Não achamos esse livro nem em outros idiomas. Confira a grafia ou tente pelo nome do autor.</p>
+      </div>
+    ) : (
+      <div className="empty">
+        <h2>Nada encontrado em português</h2>
+        <p>Tente outro termo ou outro gênero.</p>
+        <button type="button" className="btn" onClick={onTryOtherLanguages}>
+          <Icon name="globe" size={18} />
+          Buscar em outros idiomas
+        </button>
       </div>
     );
   }
 
   return (
     <>
-      <p className="results__summary">
-        {plural(total, 'livro encontrado', 'livros encontrados')}
-        {genreLabel && ` em ${genreLabel}`}
-      </p>
+      {fallback && (
+        <div className="results__notice" role="status">
+          <Icon name="globe" size={20} />
+          <p>
+            <strong>Nada em português{query ? ` para “${query}”` : ''}.</strong> Mostrando em outros idiomas, com
+            inglês primeiro. A sinopse é traduzida automaticamente.
+          </p>
+        </div>
+      )}
+      <div className="results__summary">
+        <p>
+          {approximate && 'Cerca de '}
+          {plural(total, 'livro encontrado', 'livros encontrados')}
+          {genreLabel && ` em ${genreLabel}`}
+          {scope === 'all' && !fallback && ' em vários idiomas'}
+        </p>
+        {scope === 'pt' && query && <p className="results__other">Não achou? {tryOther}</p>}
+      </div>
       <ul className="results">
         {books.map((book) => (
           <li key={book.id} className="result">
             <button type="button" className="result__open" onClick={() => onOpenBook(book)}>
               <BookCover book={book} />
+              {book.language && book.language !== 'pt' && languageName(book.language) && (
+                <span className="lang-tag">{languageName(book.language)}</span>
+              )}
               <span className="result__title">{book.title}</span>
               <span className="result__meta">
                 {authorsText(book.authors)}

@@ -151,6 +151,46 @@ describe('lista da pessoa logada', () => {
     await watcher.until((l) => l.read.length === 1);
   });
 
+  it('livro do Google Books: salva com a capa do Google e não perde a capa numa busca sem ela', async () => {
+    const cover = 'https://books.google.com/books/content?id=QuartoDesp01&printsec=frontcover&img=1&zoom=1&source=gbs_api';
+    const fromGoogle = {
+      id: 'gb:QuartoDesp01',
+      source: 'gb',
+      volumeId: 'QuartoDesp01',
+      title: 'Quarto de despejo',
+      authors: ['Carolina Maria de Jesus'],
+      coverId: null,
+      coverUrl: cover,
+      editionKey: null,
+      year: 2014,
+    };
+    await setBookStatus(alice.uid, fromGoogle, { wishlist: true });
+    let lists = await watcher.until((l) => l.byId.has(fromGoogle.id));
+    expect(lists.byId.get(fromGoogle.id)).toMatchObject({ title: 'Quarto de despejo', coverId: null, coverUrl: cover, wishlist: true });
+
+    const withoutCover = { ...fromGoogle, coverUrl: undefined };
+    await setBookStatus(alice.uid, withoutCover, { owned: true }, lists.byId.get(fromGoogle.id));
+    lists = await watcher.until((l) => l.byId.get(fromGoogle.id)?.owned);
+    expect(lists.byId.get(fromGoogle.id).coverUrl).toBe(cover);
+
+    await setBookStatus(alice.uid, fromGoogle, { owned: false }, lists.byId.get(fromGoogle.id));
+    await watcher.until((l) => !l.byId.has(fromGoogle.id));
+  });
+
+  it('tirou de tudo e pôs de volta (modo Editar): mantém a data em que tinha entrado', async () => {
+    let lists = await watcher.until((l) => l.byId.has(HOBBIT.id));
+    const before = lists.byId.get(HOBBIT.id);
+    const { owned, read, wishlist } = before;
+
+    await setBookStatus(alice.uid, before, { owned: false, read: false, wishlist: false }, before);
+    await watcher.until((l) => !l.byId.has(HOBBIT.id));
+    await setBookStatus(alice.uid, before, { owned, read, wishlist }, null);
+    lists = await watcher.until((l) => l.byId.get(HOBBIT.id)?.updatedAt > before.updatedAt);
+
+    expect(lists.byId.get(HOBBIT.id)).toMatchObject({ owned, read, wishlist });
+    expect(lists.byId.get(HOBBIT.id).addedAt.getTime()).toBe(before.addedAt.getTime());
+  });
+
   it('tirar da lista de desejos o único status apaga o documento', async () => {
     await addToWishlist(alice.uid, TORTO_ARADO);
     await watcher.until((l) => l.wishlist.length === 1);

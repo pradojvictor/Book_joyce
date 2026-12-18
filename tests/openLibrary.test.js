@@ -115,7 +115,21 @@ describe('searchBooks', () => {
       authors: ['J.R.R. Tolkien'],
       coverId: 14849956,
       year: 1937,
+      language: 'pt',
     });
+  });
+
+  it('idioma do livro: português se tem edição; senão inglês; senão o primeiro que houver', async () => {
+    mockFetch({
+      numFound: 3,
+      docs: [
+        { key: '/works/OL1W', title: 'A', language: ['spa', 'eng'] },
+        { key: '/works/OL2W', title: 'B', language: ['jpn', 'fre'] },
+        { key: '/works/OL3W', title: 'C' },
+      ],
+    });
+    const { books } = await searchBooks({ query: 'x', portugueseOnly: false });
+    expect(books.map((b) => b.language)).toEqual(['en', 'ja', null]);
   });
 
   it('ignora edição que não é em português', async () => {
@@ -199,6 +213,8 @@ describe('getBookDetails', () => {
       title: 'The Hobbit',
       description: PT_TEXT,
       descriptionLang: 'pt',
+      descriptionOrigin: 'work',
+      isbns: [],
       subjects: ['Fantasy', 'Dragons'],
       coverIds: [14627509],
     });
@@ -211,8 +227,8 @@ describe('getBookDetails', () => {
     });
     const details = await getBookDetails('ol:OL27482W', { editionKey: 'OL43069192M' });
 
-    expect(details.description).toBe(PT_TEXT);
-    expect(details.descriptionLang).toBe('pt');
+    expect(details).toMatchObject({ description: PT_TEXT, descriptionLang: 'pt', descriptionOrigin: 'brazil' });
+    expect(details.isbns).toEqual(['9788595086081']); // para achar a mesma edição no Google Books
     expect(fetch.mock.calls.some(([u]) => u.includes('/editions.json'))).toBe(false); // nem precisou
   });
 
@@ -235,7 +251,7 @@ describe('getBookDetails', () => {
       },
     });
     const details = await getBookDetails('ol:OL27482W', { editionKey: 'OL1M' });
-    expect(details).toMatchObject({ description: PT_TEXT, descriptionLang: 'pt' });
+    expect(details).toMatchObject({ description: PT_TEXT, descriptionLang: 'pt', descriptionOrigin: 'brazil' });
   });
 
   it('4º: edição em português de Portugal quando não há do Brasil', async () => {
@@ -245,7 +261,7 @@ describe('getBookDetails', () => {
       '/works/OL27482W/editions.json': { entries: [] },
     });
     const details = await getBookDetails('ol:OL27482W', { editionKey: 'OL1M' });
-    expect(details).toMatchObject({ description: PT_TEXT_2, descriptionLang: 'pt' });
+    expect(details).toMatchObject({ description: PT_TEXT_2, descriptionLang: 'pt', descriptionOrigin: 'pt-other' });
   });
 
   it('5º: só em inglês → descriptionLang "en" (a tela traduz)', async () => {
@@ -254,7 +270,7 @@ describe('getBookDetails', () => {
       '/works/OL82563W/editions.json': { entries: [edition({ isbn_13: ['9788532530783'] })] },
     });
     const details = await getBookDetails('ol:OL82563W', { editionKey: 'OL404M' }); // edição some (404)
-    expect(details).toMatchObject({ description: EN_TEXT, descriptionLang: 'en' });
+    expect(details).toMatchObject({ description: EN_TEXT, descriptionLang: 'en', descriptionOrigin: 'original' });
   });
 
   it('sem sinopse nenhuma', async () => {

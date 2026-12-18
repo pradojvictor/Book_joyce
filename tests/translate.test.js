@@ -37,6 +37,8 @@ describe('detectLanguage', () => {
     expect(detectLanguage('Bibiana e Belonísia são filhas de trabalhadores de uma fazenda no Sertão da Bahia.')).toBe('pt');
     expect(detectLanguage('Turning the envelope over, his hand trembling, Harry saw a purple wax seal.')).toBe('en');
     expect(detectLanguage('Watchmen')).toBe('unknown');
+    expect(detectLanguage('El principito es una novela corta del escritor francés, que cuenta la historia de un piloto y de un niño.')).toBe('es');
+    expect(detectLanguage('Esta é a história de um menino que está sempre no mundo da lua, e da vida que ele leva com a avó.')).toBe('pt');
     expect(detectLanguage('A Game of Thrones is the first book of the series.')).toBe('en');
     expect(detectLanguage('O primeiro livro da série, com dragões.')).toBe('pt');
     expect(detectLanguage('')).toBe('unknown');
@@ -67,6 +69,13 @@ describe('translateToPortuguese', () => {
     const url = new URL(fetch.mock.calls[0][0]);
     expect(url.origin + url.pathname).toBe('https://api.mymemory.translated.net/get');
     expect(url.searchParams.get('langpair')).toBe('en|pt-BR');
+  });
+
+  it('traduz de outro idioma quando informado', async () => {
+    const fetch = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ responseStatus: 200, responseData: { translatedText: 'Olá.' } }) }));
+    vi.stubGlobal('fetch', fetch);
+    expect(await translateToPortuguese('Hola.', { from: 'es' })).toBe('Olá.');
+    expect(new URL(fetch.mock.calls[0][0]).searchParams.get('langpair')).toBe('es|pt-BR');
   });
 
   it('decodifica entidades HTML da resposta', async () => {

@@ -52,13 +52,26 @@ describe('bookSnapshot', () => {
       title: 'O Hobbit',
       authors: ['J.R.R. Tolkien'],
       coverId: 14849956,
+      coverUrl: null,
       editionKey: 'OL43069192M',
     });
   });
 
+  it('livro do Google Books guarda a capa pela URL (só do Google)', () => {
+    const cover = 'https://books.google.com/books/content?id=abcDEF123_-x&printsec=frontcover&img=1&zoom=1&source=gbs_api';
+    expect(bookSnapshot({ id: 'gb:abcDEF123_-x', title: 'Torto Arado', coverUrl: cover })).toMatchObject({
+      coverId: null,
+      coverUrl: cover,
+      editionKey: null,
+    });
+    expect(bookSnapshot({ title: 'x', coverUrl: 'http://books.google.com/books/content?id=a' }).coverUrl).toBeNull();
+    expect(bookSnapshot({ title: 'x', coverUrl: 'https://evil.example/books/content' }).coverUrl).toBeNull();
+    expect(bookSnapshot({ title: 'x', coverUrl: `https://books.google.com/books/${'a'.repeat(300)}` }).coverUrl).toBeNull();
+  });
+
   it('normaliza dados faltando ou grandes demais', () => {
     const snap = bookSnapshot({ title: '', authors: Array(15).fill('A'), coverId: -1 });
-    expect(snap).toEqual({ title: 'Sem título', authors: Array(10).fill('A'), coverId: null, editionKey: null });
+    expect(snap).toEqual({ title: 'Sem título', authors: Array(10).fill('A'), coverId: null, coverUrl: null, editionKey: null });
     expect(bookSnapshot({ title: 'x'.repeat(600) }).title).toHaveLength(500);
   });
 });

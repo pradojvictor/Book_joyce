@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { coverUrl } from '../services/openLibrary.js';
+import { coverSrc } from '../services/books.js';
 
 // Capas "de mentira" para livro sem capa: cor estável a partir do ID.
 const SPINE_COLORS = ['#7a3b2e', '#2f5d50', '#3d4a6b', '#6b4f2a', '#5a3d5c', '#2d5463', '#7d5a2c', '#4b5d32'];
@@ -16,7 +16,7 @@ function colorFor(id = '') {
  */
 export function BookCover({ book, size = 'M', className = '', eager = false }) {
   const [failed, setFailed] = useState(false);
-  const src = failed ? null : coverUrl(book.coverId, size);
+  const src = failed ? null : coverSrc(book, size);
 
   return (
     <div className={`cover ${className}`}>

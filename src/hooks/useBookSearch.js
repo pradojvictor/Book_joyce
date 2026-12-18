@@ -1,8 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { searchBooks } from '../services/openLibrary.js';
+import { bookKeys, searchAll, searchWithFallback } from '../services/books.js';
 
 const PAGE_SIZE = 24;
-const IDLE = { status: 'idle', books: [], total: 0, page: 0, error: null };
+const IDLE = {
+  status: 'idle',
+  books: [],
+  total: 0,
+  approximate: false,
+  page: 0,
+  more: { ol: false, gb: false },
+  scope: 'pt', // 'pt' só português | 'all' outros idiomas também
+  fallback: false, // não achou nada em português e buscou em outros idiomas sozinho
+  error: null,
+};
 
 function useDebounced(value, delay) {
   const [debounced, setDebounced] = useState(value);
@@ -14,12 +24,13 @@ function useDebounced(value, delay) {
 }
 
 /**
- * Busca na Open Library enquanto a pessoa digita (espera 400 ms parar de digitar)
- * e cancela a busca anterior quando os filtros mudam.
+ * Busca na Open Library e no Google Books enquanto a pessoa digita (espera 400 ms parar de digitar)
+ * e cancela a busca anterior quando os filtros mudam. Sem "outros idiomas", busca só em português;
+ * se a busca digitada não achar nada, tenta sozinha em outros idiomas (inglês primeiro).
  *
  * status: 'idle' (nada para buscar) | 'loading' | 'done' | 'loadingMore' | 'error'
  */
-export function useBookSearch({ query, subject, sort, portugueseOnly }) {
+export function useBookSearch({ query, subject, sort, otherLanguages }) {
   const debouncedQuery = useDebounced(query.trim(), 400);
   const [state, setState] = useState(IDLE);
   const [attempt, setAttempt] = useState(0);
@@ -35,21 +46,21 @@ export function useBookSearch({ query, subject, sort, portugueseOnly }) {
     }
     const controller = new AbortController();
     setState({ ...IDLE, status: 'loading' });
-    searchBooks({
+    searchWithFallback({
       query: debouncedQuery,
       subject,
       sort: sort ?? undefined,
-      portugueseOnly,
+      otherLanguages,
       page: 1,
       limit: PAGE_SIZE,
       signal: controller.signal,
     })
-      .then((r) => setState({ status: 'done', books: r.books, total: r.total, page: 1, error: null }))
+      .then((r) => setState({ status: 'done', ...r, books: unique(r.books, []), page: 1, error: null }))
       .catch((error) => {
         if (error.name !== 'AbortError') setState({ ...IDLE, status: 'error', error });
       });
     return () => controller.abort();
-  }, [debouncedQuery, subject, sort, portugueseOnly, hasInput, attempt]);
+  }, [debouncedQuery, subject, sort, otherLanguages, hasInput, attempt]);
 
   const loadMore = useCallback(() => {
     if (state.status !== 'done') return;
@@ -57,32 +68,47 @@ export function useBookSearch({ query, subject, sort, portugueseOnly }) {
     moreController.current = controller;
     const nextPage = state.page + 1;
     setState((s) => ({ ...s, status: 'loadingMore' }));
-    searchBooks({
+    searchAll({
       query: debouncedQuery,
       subject,
       sort: sort ?? undefined,
-      portugueseOnly,
+      portugueseOnly: state.scope === 'pt', // continua nos mesmos idiomas da primeira página
       page: nextPage,
       limit: PAGE_SIZE,
+      sources: state.more, // só pede mais de quem ainda tem
       signal: controller.signal,
     })
       .then((r) =>
-        setState((s) => {
-          // a Open Library às vezes repete obras entre páginas
-          const seen = new Set(s.books.map((b) => b.id));
-          const fresh = r.books.filter((b) => !seen.has(b.id));
-          return { ...s, status: 'done', books: [...s.books, ...fresh], page: nextPage };
-        }),
+        setState((s) => ({
+          ...s,
+          status: 'done',
+          books: [...s.books, ...unique(r.books, s.books)],
+          page: nextPage,
+          more: r.more,
+          moreError: null,
+        })),
       )
       .catch((error) => {
         if (error.name !== 'AbortError') setState((s) => ({ ...s, status: 'done', moreError: error }));
       });
-  }, [state.status, state.page, debouncedQuery, subject, sort, portugueseOnly]);
+  }, [state.status, state.page, state.more, state.scope, debouncedQuery, subject, sort]);
 
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
 
   const typing = query.trim() !== debouncedQuery;
-  const hasMore = state.page > 0 && state.page * PAGE_SIZE < state.total;
+  const hasMore = state.page > 0 && (state.more.ol || state.more.gb);
 
   return { ...state, typing, hasMore, loadMore, retry };
+}
+
+// As APIs às vezes repetem livros entre páginas (ou o mesmo livro aparece nas duas).
+function unique(fresh, shown) {
+  const ids = new Set(shown.map((b) => b.id));
+  const keys = new Set(shown.flatMap(bookKeys));
+  return fresh.filter((b) => {
+    if (ids.has(b.id) || bookKeys(b).some((k) => keys.has(k))) return false;
+    ids.add(b.id);
+    bookKeys(b).forEach((k) => keys.add(k));
+    return true;
+  });
 }

@@ -49,8 +49,16 @@ export function bookSnapshot(book) {
     title: String(book.title ?? '').slice(0, 500) || 'Sem título',
     authors: (book.authors ?? []).slice(0, 10).map((a) => String(a).slice(0, 200)),
     coverId: Number.isInteger(book.coverId) && book.coverId > 0 ? book.coverId : null,
+    coverUrl: validCoverUrl(book.coverUrl),
     editionKey: book.editionKey ?? null,
   };
+}
+
+// Só capa do Google Books (a da Open Library vai pelo coverId).
+function validCoverUrl(url) {
+  return typeof url === 'string' && url.length <= 300 && /^https:\/\/books\.google\.com\/books\/\S+$/.test(url)
+    ? url
+    : null;
 }
 
 /**

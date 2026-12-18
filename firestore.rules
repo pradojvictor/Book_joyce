@@ -16,19 +16,23 @@ service cloud.firestore {
       return request.auth != null && request.auth.uid == uid;
     }
 
-    // "ol:OL27482W" (obra da Open Library). Para aceitar outra API no futuro, inclua o prefixo aqui.
+    // "ol:OL27482W" (obra da Open Library) ou "gb:zyTCAlFPjgYC" (livro do Google Books).
     function validBookId(bookId) {
-      return bookId.matches('^ol:OL[0-9]+W$');
+      return bookId.matches('^ol:OL[0-9]+W$') || bookId.matches('^gb:[A-Za-z0-9_-]{6,24}$');
     }
 
     function validBook(b) {
-      return b.keys().hasOnly(['title', 'authors', 'coverId', 'editionKey',
+      return b.keys().hasOnly(['title', 'authors', 'coverId', 'coverUrl', 'editionKey',
                                'owned', 'read', 'wishlist', 'addedAt', 'updatedAt'])
         && b.keys().hasAll(['title', 'authors', 'coverId', 'editionKey',
                             'owned', 'read', 'wishlist', 'addedAt', 'updatedAt'])
         && b.title is string && b.title.size() > 0 && b.title.size() <= 500
         && b.authors is list && b.authors.size() <= 10
         && (b.coverId == null || (b.coverId is int && b.coverId > 0))
+        // capa do Google Books (opcional; livros salvos antes não têm o campo)
+        && (!('coverUrl' in b) || b.coverUrl == null
+            || (b.coverUrl is string && b.coverUrl.size() <= 300
+                && b.coverUrl.matches('^https://books[.]google[.]com/books/[^ ]+$')))
         && (b.editionKey == null || (b.editionKey is string && b.editionKey.matches('^OL[0-9]+M$')))
         && b.owned is bool && b.read is bool && b.wishlist is bool
         // em pelo menos uma lista (senão o documento deve ser apagado)

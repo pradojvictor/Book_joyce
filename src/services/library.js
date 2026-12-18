@@ -10,6 +10,7 @@ import {
   getDoc,
   onSnapshot,
   serverTimestamp,
+  Timestamp,
   setDoc,
 } from 'firebase/firestore';
 import { db } from '../config/firebase.js';
@@ -52,8 +53,9 @@ export function watchMyBooks(uid, onChange, onError = console.error) {
  * se ele não ficar em nenhuma lista.
  *
  * @param {string} uid
- * @param {{ id: string, title: string, authors?: string[], coverId?: number|null, editionKey?: string|null }} book
- *        livro da busca (searchBooks) ou da própria lista (watchMyBooks)
+ * @param {{ id: string, title: string, authors?: string[], coverId?: number|null, coverUrl?: string|null,
+ *          editionKey?: string|null }} book
+ *        livro da busca (searchAll) ou da própria lista (watchMyBooks)
  * @param {Partial<import('./bookStatus.js').Status>} patch ex.: { read: true }
  * @param {object|null} [current] estado atual, se já estiver em mãos (ex.: da lista do
  *        watchMyBooks; null = livro ainda não está em nenhuma lista). Evita uma ida ao
@@ -72,10 +74,15 @@ export async function setBookStatus(uid, book, patch, current) {
     return null;
   }
 
+  const snapshot = bookSnapshot(book);
+  // a capa do Google às vezes só vem numa busca: não perde a que já estava salva
+  if (!snapshot.coverUrl && current?.coverUrl) snapshot.coverUrl = current.coverUrl;
+
   await setDoc(ref, {
-    ...bookSnapshot(book),
+    ...snapshot,
     ...status,
-    addedAt: current?.addedAt ?? serverTimestamp(),
+    // tirou de tudo e pôs de volta (ex.: no modo Editar): mantém a data em que tinha entrado
+    addedAt: current?.addedAt ?? (validDate(book.addedAt) ? Timestamp.fromDate(book.addedAt) : serverTimestamp()),
     updatedAt: serverTimestamp(),
   });
   return status;
@@ -89,4 +96,8 @@ export const markRead = (uid, book, read = true) => setBookStatus(uid, book, { r
 /** Tira o livro de todas as listas. */
 export function removeBook(uid, bookId) {
   return deleteDoc(bookRef(uid, bookId));
+}
+
+function validDate(value) {
+  return value instanceof Date && !Number.isNaN(value.getTime());
 }

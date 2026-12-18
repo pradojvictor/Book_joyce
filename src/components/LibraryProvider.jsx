@@ -50,11 +50,12 @@ export function LibraryProvider({ user, children }) {
     });
   }, []);
 
+  // quiet: sem aviso a cada clique (no modo de edição o aviso vem no fim, com o total)
   const update = useCallback(
-    (book, patch) => {
+    (book, patch, { quiet = false } = {}) => {
       const current = currentFor(book.id);
       const next = nextStatus(current, patch);
-      toast(statusMessage(book, patch, next));
+      if (!quiet) toast(statusMessage(book, patch, next));
       const doc = next ? { ...next, addedAt: current?.addedAt ?? null } : null;
       return track(book.id, doc, setBookStatus(user.uid, book, patch, current)).catch((error) => {
         console.error(error);

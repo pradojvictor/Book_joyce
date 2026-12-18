@@ -1,4 +1,4 @@
-// Tradução automática inglês → português do Brasil com o MyMemory
+// Tradução automática para o português do Brasil (do inglês, espanhol, francês…) com o MyMemory
 // (https://mymemory.translated.net/doc/spec.php): grátis, sem chave, CORS liberado.
 //
 // Limite gratuito: cerca de 5 mil caracteres por dia por conexão (umas 4–6 sinopses).
@@ -18,14 +18,14 @@ export class TranslationQuotaError extends Error {
 /**
  * Traduz a sinopse de um livro, usando a cópia guardada quando existir.
  * @param {string} bookId usado como chave do cache
- * @param {string} text sinopse em inglês
- * @param {{ signal?: AbortSignal }} [options]
+ * @param {string} text sinopse em outro idioma
+ * @param {{ from?: string, signal?: AbortSignal }} [options] from: idioma da sinopse ("en", "es"…)
  * @returns {Promise<string>}
  */
-export async function translateDescription(bookId, text, { signal } = {}) {
+export async function translateDescription(bookId, text, { from = 'en', signal } = {}) {
   const cached = getCachedTranslation(bookId, text);
   if (cached) return cached;
-  const translated = await translateToPortuguese(text, { signal });
+  const translated = await translateToPortuguese(text, { from, signal });
   saveTranslation(bookId, text, translated);
   return translated;
 }
@@ -52,11 +52,11 @@ function saveTranslation(bookId, text, translated) {
  * Traduz um texto de qualquer tamanho: divide em parágrafos e frases,
  * traduz os pedaços e junta de volta.
  */
-export async function translateToPortuguese(text, { signal } = {}) {
+export async function translateToPortuguese(text, { from = 'en', signal } = {}) {
   const paragraphs = splitForTranslation(text);
   const translated = await Promise.all(
     paragraphs.map(async (chunks) => {
-      const parts = await Promise.all(chunks.map((chunk) => translateChunk(chunk, signal)));
+      const parts = await Promise.all(chunks.map((chunk) => translateChunk(chunk, from, signal)));
       return parts.join(' ');
     }),
   );
@@ -106,8 +106,8 @@ function splitLong(sentence, max) {
   return out;
 }
 
-async function translateChunk(chunk, signal) {
-  const params = new URLSearchParams({ q: chunk, langpair: 'en|pt-BR' });
+async function translateChunk(chunk, from, signal) {
+  const params = new URLSearchParams({ q: chunk, langpair: `${from}|pt-BR` });
   const res = await fetch(`${ENDPOINT}?${params}`, { signal });
   if (res.status === 429) throw new TranslationQuotaError();
   if (!res.ok) throw new Error(`Tradutor respondeu ${res.status}`);
