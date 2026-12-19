@@ -352,8 +352,9 @@ h2 {
   display: flex;
   align-items: center;
   gap: 16px;
-  height: var(--topbar-h);
-  padding: 0 clamp(12px, 3vw, 28px);
+  /* se o navegador desenhar a página atrás da barra de status, a barra do topo desce junto */
+  height: calc(var(--topbar-h) + env(safe-area-inset-top, 0px));
+  padding: env(safe-area-inset-top, 0px) clamp(12px, 3vw, 28px) 0;
   background: var(--chrome);
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
@@ -639,7 +640,7 @@ html:has(.edit-bar) .lamp__hint {
 /* ---------- páginas ---------- */
 
 .main {
-  min-height: calc(100dvh - var(--topbar-h));
+  min-height: calc(100dvh - var(--topbar-h) - env(safe-area-inset-top, 0px));
 }
 
 .page--light {
@@ -683,7 +684,7 @@ html:has(.edit-bar) .lamp__hint {
 /* ---------- biblioteca (home) ---------- */
 
 .page--library {
-  min-height: calc(100dvh - var(--topbar-h));
+  min-height: calc(100dvh - var(--topbar-h) - env(safe-area-inset-top, 0px));
 }
 
 .library-hero {

@@ -6,6 +6,8 @@ const MAX_PULL = 46; // quanto a cordinha estica ao arrastar (px)
 const TRIGGER = 18; // puxou mais que isso e soltou → troca o tema
 const TAP = 4; // movimento menor que isso conta como clique
 
+// Quando o aparelho pede "reduzir movimento" (Android: Remover animações; Windows: Efeitos de
+// animação desligados), a cordinha não balança: só dá um puxão curto, e a luz ainda acende.
 function reducedMotion() {
   return window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
 }
@@ -28,13 +30,14 @@ export function LampPull() {
   function switchTheme() {
     const to = next;
     cycle();
-    // escuro → claro: a luz acende (brilho quente); claro → céu: um clarão azul
-    if (to !== 'dark' && !reducedMotion() && glowRef.current) {
+    // escuro → claro: a luz acende (brilho quente); claro → céu: um clarão azul.
+    // É só um brilho que aparece e some (sem movimento), então vale também com "reduzir movimento".
+    if (to !== 'dark' && glowRef.current) {
       const knob = cordRef.current.getBoundingClientRect();
       glowRef.current.style.setProperty('--glow-x', `${knob.left + knob.width / 2}px`);
       glowRef.current.dataset.to = to;
       glowRef.current.animate([{ opacity: 0 }, { opacity: 1, offset: 0.15 }, { opacity: 0 }], {
-        duration: 1100,
+        duration: reducedMotion() ? 800 : 1100,
         easing: 'ease-out',
       });
     }
@@ -75,7 +78,18 @@ export function LampPull() {
       return;
     }
     switchTheme();
-    if (reducedMotion()) return;
+    if (reducedMotion()) {
+      // puxão curto, sem balançar
+      cordRef.current?.animate(
+        [
+          { transform: 'translateY(0)' },
+          { transform: 'translateY(8px)', offset: 0.4 },
+          { transform: 'translateY(0)' },
+        ],
+        { duration: 320, easing: 'ease-out' },
+      );
+      return;
+    }
     cordRef.current?.animate(
       [
         { transform: 'translateY(0)' },
@@ -121,7 +135,19 @@ export function LampPull() {
     cordRef.current.style.transform = '';
     swingRef.current.style.transform = '';
     if (d.dy > TRIGGER) switchTheme();
-    if (reducedMotion()) return;
+    if (reducedMotion()) {
+      // volta para o lugar, sem quicar nem balançar
+      const back = { duration: 220, easing: 'ease-out' };
+      cordRef.current?.animate(
+        [{ transform: `translateY(${d.dy}px)` }, { transform: 'translateY(0)' }],
+        back,
+      );
+      swingRef.current?.animate(
+        [{ transform: `rotate(${d.angle}deg)` }, { transform: 'rotate(0deg)' }],
+        back,
+      );
+      return;
+    }
     springBack(d.dy);
     swing(d.angle, Math.max(Math.abs(d.angle), d.dy > TRIGGER ? 5 : 2));
   }

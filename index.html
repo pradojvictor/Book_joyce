@@ -2,7 +2,7 @@
 <html lang="pt-BR">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#f6f0e6" />
     <script>
       // Aplica o tema salvo (ou o do sistema) antes de desenhar a página, para não piscar.
@@ -15,6 +15,22 @@
         if (!bar[t]) t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
         document.documentElement.dataset.theme = t;
         document.querySelector('meta[name="theme-color"]').setAttribute('content', bar[t]);
+      })();
+      // Página até as bordas da tela ("viewport-fit=cover", com o CSS respeitando as áreas
+      // seguras) no iPhone e na aba do navegador. No app instalado do Android, não: lá alguns
+      // navegadores desenham a página atrás da barra de status e dos botões sem informar o
+      // tamanho deles, e o topo e o rodapé ficavam escondidos.
+      (function () {
+        var ios =
+          /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+          (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+        var installed = ['standalone', 'fullscreen', 'minimal-ui'].some(function (mode) {
+          return matchMedia('(display-mode: ' + mode + ')').matches;
+        });
+        if (ios || !installed) {
+          var meta = document.querySelector('meta[name="viewport"]');
+          meta.setAttribute('content', meta.getAttribute('content') + ', viewport-fit=cover');
+        }
       })();
     </script>
     <meta name="description" content="Sua estante, seus livros lidos e sua lista de desejos, em qualquer lugar." />
