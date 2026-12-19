@@ -2,7 +2,8 @@
 // (https://mymemory.translated.net/doc/spec.php): grátis, sem chave, CORS liberado.
 //
 // Limite gratuito: cerca de 5 mil caracteres por dia por conexão (umas 4–6 sinopses).
-// Por isso cada tradução fica guardada no aparelho e o mesmo livro não gasta o limite de novo.
+// Por isso cada tradução fica guardada no aparelho e na conta da pessoa (vale em todos os
+// aparelhos) e o mesmo livro não gasta o limite de novo.
 
 const ENDPOINT = 'https://api.mymemory.translated.net/get';
 const MAX_CHUNK = 450; // o MyMemory aceita até ~500 caracteres por pedido
@@ -16,25 +17,49 @@ export class TranslationQuotaError extends Error {
 }
 
 /**
- * Traduz a sinopse de um livro, usando a cópia guardada quando existir.
+ * Traduz a sinopse de um livro, usando a cópia guardada quando existir:
+ * primeiro a deste aparelho, depois a da conta (store), e só então o tradutor.
  * @param {string} bookId usado como chave do cache
  * @param {string} text sinopse em outro idioma
- * @param {{ from?: string, signal?: AbortSignal }} [options] from: idioma da sinopse ("en", "es"…)
+ * @param {{ from?: string, signal?: AbortSignal,
+ *           store?: { get(bookId: string): Promise<{ source: string, text: string } | null>,
+ *                     set(bookId: string, value: { source: string, text: string, from: string }): Promise<unknown> } }} [options]
+ *        from: idioma da sinopse ("en", "es"…); store: traduções guardadas na conta
  * @returns {Promise<string>}
  */
-export async function translateDescription(bookId, text, { from = 'en', signal } = {}) {
+export async function translateDescription(bookId, text, { from = 'en', signal, store } = {}) {
   const cached = getCachedTranslation(bookId, text);
   if (cached) return cached;
+
+  const source = hashText(text);
+  if (store) {
+    try {
+      const saved = await store.get(bookId);
+      if (saved?.source === source && saved.text) {
+        saveTranslation(bookId, text, saved.text);
+        return saved.text;
+      }
+    } catch (error) {
+      console.warn('Tradução guardada na conta não carregou:', error);
+    }
+    signal?.throwIfAborted();
+  }
+
   const translated = await translateToPortuguese(text, { from, signal });
   saveTranslation(bookId, text, translated);
+  store?.set(bookId, { source, text: translated.slice(0, MAX_STORED), from }).catch((error) => {
+    console.warn('Não deu para guardar a tradução na conta:', error);
+  });
   return translated;
 }
+
+const MAX_STORED = 20000;
 
 /** Tradução guardada neste aparelho (ou null). Só vale se a sinopse original for a mesma. */
 export function getCachedTranslation(bookId, text) {
   try {
     const saved = JSON.parse(localStorage.getItem(CACHE_PREFIX + bookId) ?? 'null');
-    return saved && saved.source === hash(text) ? saved.text : null;
+    return saved && saved.source === hashText(text) ? saved.text : null;
   } catch {
     return null;
   }
@@ -42,7 +67,7 @@ export function getCachedTranslation(bookId, text) {
 
 function saveTranslation(bookId, text, translated) {
   try {
-    localStorage.setItem(CACHE_PREFIX + bookId, JSON.stringify({ source: hash(text), text: translated }));
+    localStorage.setItem(CACHE_PREFIX + bookId, JSON.stringify({ source: hashText(text), text: translated }));
   } catch {
     // sem espaço ou modo privado: só não guarda
   }
@@ -133,7 +158,7 @@ function decodeEntities(text) {
 }
 
 // Hash curto (djb2) só para saber se a sinopse mudou desde a tradução.
-function hash(text) {
+export function hashText(text) {
   let h = 5381;
   for (let i = 0; i < text.length; i++) h = ((h * 33) ^ text.charCodeAt(i)) >>> 0;
   return h.toString(36);

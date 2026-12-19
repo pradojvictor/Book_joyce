@@ -53,6 +53,41 @@ const PATHS = {
       <path d="M6.5 7l1 12.2a2 2 0 0 0 2 1.8h5a2 2 0 0 0 2-1.8l1-12.2" />
     </>
   ),
+  bookmark: <path d="M6.5 4h11v16.5l-5.5-4-5.5 4z" />,
+  star: <path d="M12 3.6l2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z" />,
+  barcode: (
+    <>
+      <path d="M4 8V5h3M17 5h3v3M20 16v3h-3M7 19H4v-3" />
+      <path d="M8 9v6M10.5 9v6M13.5 9v6M16 9v6" />
+    </>
+  ),
+  gift: (
+    <>
+      <rect x="3.5" y="8" width="17" height="4" rx="1" />
+      <path d="M5 12v7a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-7M12 8v12" />
+      <path d="M12 8C10.6 4.6 6.5 4.4 6.5 6.6 6.5 8 9 8 12 8zM12 8c1.4-3.4 5.5-3.6 5.5-1.4C17.5 8 15 8 12 8z" />
+    </>
+  ),
+  share: (
+    <>
+      <path d="M12 15V4M8 8l4-4 4 4" />
+      <path d="M5 13v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5" />
+    </>
+  ),
+  copy: (
+    <>
+      <rect x="8" y="8" width="12" height="12" rx="2" />
+      <path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" />
+    </>
+  ),
+  plus: <path d="M12 5v14M5 12h14" />,
+  cart: (
+    <>
+      <path d="M3 4h2.5l2.2 10.5a1.5 1.5 0 0 0 1.5 1.2h7.6a1.5 1.5 0 0 0 1.5-1.1L20 8H6.4" />
+      <circle cx="9.5" cy="19.5" r="1.3" />
+      <circle cx="17" cy="19.5" r="1.3" />
+    </>
+  ),
 };
 
 export function Icon({ name, size = 20, filled = false, className = '' }) {

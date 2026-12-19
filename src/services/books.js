@@ -5,8 +5,11 @@
 //
 // O site chama só este módulo; cada API fica no seu arquivo.
 
+import { bookKeys } from '../lib/bookKeys.js';
 import * as gb from './googleBooks.js';
 import * as ol from './openLibrary.js';
+
+export { bookKeys };
 
 /**
  * Busca nas duas APIs ao mesmo tempo e junta os resultados, sem repetir livros.
@@ -121,25 +124,6 @@ export function mergeResults(olBooks, gbBooks, { interleave }) {
 }
 
 /**
- * Chaves para reconhecer o mesmo livro nas duas APIs: título (sem subtítulo) + sobrenome do autor.
- * Usa o título em português e o original.
- */
-export function bookKeys(book) {
-  const surname = normalize((book.authors?.[0] ?? '').trim().split(/\s+/).pop());
-  const titles = new Set([book.title, book.originalTitle].filter(Boolean).map((t) => normalize(t.split(/[:(]|\s[-–—]\s/)[0])));
-  return [...titles].filter(Boolean).map((t) => `${t}|${surname}`);
-}
-
-function normalize(text) {
-  return String(text ?? '')
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, ' ')
-    .trim();
-}
-
-/**
  * Detalhes do livro para a ficha. Sinopse em português, nesta ordem:
  *   1. Open Library: edição brasileira, sinopse da obra em português, outra edição brasileira
  *   2. Google Books: edição brasileira (pelo ISBN ou por título + autor)
@@ -148,6 +132,9 @@ function normalize(text) {
  * Livro que só existe no Google Books usa a sinopse de lá.
  */
 export async function getDetails(book, { signal } = {}) {
+  if (isManualId(book.id)) {
+    return { title: book.title, description: '', descriptionLang: null, subjects: [], source: 'manual', pageUrl: null };
+  }
   if (gb.isGoogleBookId(book.id)) {
     const details = await gb.getGoogleBookDetails(book.id, { signal });
     return { ...details, source: 'gb', pageUrl: gb.googleBookPageUrl(book.id) };
@@ -180,11 +167,71 @@ export function coverSrc(book, size = 'M') {
   return null;
 }
 
-/** De onde o livro veio, para o link: "Ver na Open Library" / "Ver no Google Books". */
+/** De onde o livro veio, para o link: "Ver na Open Library" / "Ver no Google Books". null: adicionado à mão. */
 export function sourceLabel(id) {
+  if (isManualId(id)) return null;
   return gb.isGoogleBookId(id) ? 'no Google Books' : 'na Open Library';
 }
 
 export function bookPageUrl(id) {
+  if (isManualId(id)) return null;
   return gb.isGoogleBookId(id) ? gb.googleBookPageUrl(id) : ol.bookPageUrl(id);
+}
+
+/** Livro adicionado à mão (não existe em nenhuma das duas fontes). */
+export function isManualId(id) {
+  return typeof id === 'string' && id.startsWith('mn:');
+}
+
+/**
+ * ISBN-13 de um texto ("978-85-359-1484-9", ISBN-10 ou o número lido no código de barras),
+ * ou null se não for um ISBN válido (confere o dígito verificador).
+ */
+export function normalizeIsbn(text) {
+  const raw = String(text ?? '').toUpperCase().replace(/[^0-9X]/g, '');
+  if (/^97[89]\d{10}$/.test(raw)) return isbn13CheckDigit(raw.slice(0, 12)) === raw[12] ? raw : null;
+  if (/^\d{9}[\dX]$/.test(raw)) {
+    const sum = [...raw].reduce((acc, ch, i) => acc + (ch === 'X' ? 10 : Number(ch)) * (10 - i), 0);
+    if (sum % 11 !== 0) return null;
+    const body = `978${raw.slice(0, 9)}`;
+    return body + isbn13CheckDigit(body);
+  }
+  return null;
+}
+
+function isbn13CheckDigit(first12) {
+  const sum = [...first12].reduce((acc, ch, i) => acc + Number(ch) * (i % 2 ? 3 : 1), 0);
+  return String((10 - (sum % 10)) % 10);
+}
+
+/**
+ * O livro de um ISBN (ex.: lido pela câmera). Procura nas duas fontes ao mesmo tempo;
+ * prefere a Open Library (com a capa do Google se faltar). null se nenhuma conhece.
+ */
+export async function findByIsbn(isbn, { signal } = {}) {
+  const query = `isbn:${isbn}`;
+  const [olResult, gbResult] = await Promise.allSettled([
+    ol.searchBooks({ query, portugueseOnly: false, limit: 1, signal }),
+    gb.isGoogleBooksEnabled() ? gb.searchGoogleBooks({ query, portugueseOnly: false, limit: 1, signal }) : null,
+  ]);
+  for (const r of [olResult, gbResult]) {
+    if (r.status === 'rejected' && r.reason?.name === 'AbortError') throw r.reason;
+  }
+  const olBook = olResult.status === 'fulfilled' ? olResult.value?.books[0] : null;
+  const gbBook = gbResult.status === 'fulfilled' ? gbResult.value?.books[0] : null;
+  if (olBook) {
+    return !olBook.coverId && !olBook.coverUrl && gbBook?.coverUrl ? { ...olBook, coverUrl: gbBook.coverUrl } : olBook;
+  }
+  if (gbBook) return gbBook;
+  if (olResult.status === 'rejected' && gbResult.status !== 'fulfilled') throw olResult.reason;
+  return null;
+}
+
+/** Onde comprar: busca do livro (título + autor) nas lojas. Só links, sem custo. */
+export function buyLinks(book) {
+  const q = encodeURIComponent([book.title, book.authors?.[0]].filter(Boolean).join(' '));
+  return [
+    { id: 'amazon', label: 'Amazon', url: `https://www.amazon.com.br/s?k=${q}&i=stripbooks` },
+    { id: 'estante', label: 'Estante Virtual', url: `https://www.estantevirtual.com.br/busca?q=${q}` },
+  ];
 }

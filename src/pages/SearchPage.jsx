@@ -1,6 +1,8 @@
 import { useId, useState } from 'react';
 import { BookCover } from '../components/BookCover.jsx';
 import { Icon } from '../components/Icon.jsx';
+import { ManualBookDialog } from '../components/ManualBookDialog.jsx';
+import { ScannerDialog } from '../components/ScannerDialog.jsx';
 import { StatusButtons } from '../components/StatusButtons.jsx';
 import { Switch } from '../components/Switch.jsx';
 import { GENRES, SORT_OPTIONS } from '../data/genres.js';
@@ -13,7 +15,12 @@ export function SearchPage({ hidden, onOpenBook }) {
   const [subject, setSubject] = useState('');
   const [sort, setSort] = useState(null); // null = automático
   const [otherLanguages, setOtherLanguages] = useState(false);
+  const [scanning, setScanning] = useState(false);
+  const [manual, setManual] = useState(null); // { title, note } quando o formulário está aberto
   const sortId = useId();
+  // Leu um código de barras: abre o livro; a ficha diz se ela já tem.
+  const onScanned = (book, isbn) => onOpenBook({ ...book, scannedIsbn: isbn });
+  const openManual = (title = '', note = '') => setManual({ title, note });
 
   const search = useBookSearch({ query, subject, sort, otherLanguages });
   const autoSort = query.trim() ? 'relevance' : 'readinglog';
@@ -42,6 +49,15 @@ export function SearchPage({ hidden, onOpenBook }) {
               <Icon name="close" size={18} />
             </button>
           )}
+          <button
+            type="button"
+            className="icon-btn search__scan"
+            aria-label="Ler código de barras com a câmera"
+            title="Ler código de barras"
+            onClick={() => setScanning(true)}
+          >
+            <Icon name="barcode" size={22} />
+          </button>
         </label>
 
         <div className="genres" role="group" aria-label="Gênero">
@@ -74,6 +90,10 @@ export function SearchPage({ hidden, onOpenBook }) {
             label="Outros idiomas"
             hint={otherLanguages ? 'inglês primeiro' : 'só em português'}
           />
+          <button type="button" className="link-btn search__manual" onClick={() => openManual(query.trim())}>
+            <Icon name="plus" size={16} />
+            Adicionar à mão
+          </button>
         </div>
       </form>
 
@@ -83,12 +103,26 @@ export function SearchPage({ hidden, onOpenBook }) {
         genreLabel={genreLabel}
         onOpenBook={onOpenBook}
         onTryOtherLanguages={() => setOtherLanguages(true)}
+        onAddManually={() => openManual(query.trim())}
+      />
+
+      <ScannerDialog
+        open={scanning && !hidden}
+        onClose={() => setScanning(false)}
+        onFound={onScanned}
+        onManual={(isbn) => openManual('', `O ISBN ${isbn} não está nas fontes de livros. Preencha o título e o autor.`)}
+      />
+      <ManualBookDialog
+        open={Boolean(manual) && !hidden}
+        initialTitle={manual?.title}
+        note={manual?.note}
+        onClose={() => setManual(null)}
       />
     </section>
   );
 }
 
-function SearchResults({ search, query, genreLabel, onOpenBook, onTryOtherLanguages }) {
+function SearchResults({ search, query, genreLabel, onOpenBook, onTryOtherLanguages, onAddManually }) {
   const { status, books, total, approximate, error, hasMore, loadMore, retry, moreError, scope, fallback } = search;
   const tryOther = (
     <button type="button" className="link-btn" onClick={onTryOtherLanguages}>
@@ -138,6 +172,12 @@ function SearchResults({ search, query, genreLabel, onOpenBook, onTryOtherLangua
         <Icon name="globe" size={36} />
         <h2>Nada encontrado</h2>
         <p>Não achamos esse livro nem em outros idiomas. Confira a grafia ou tente pelo nome do autor.</p>
+        {query && (
+          <button type="button" className="btn btn--ghost" onClick={onAddManually}>
+            <Icon name="plus" size={18} />
+            Adicionar “{query}” à mão
+          </button>
+        )}
       </div>
     ) : (
       <div className="empty">

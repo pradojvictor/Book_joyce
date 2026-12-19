@@ -11,9 +11,14 @@ import {
   markRead,
   removeBook,
   removeFromWishlist,
+  saveReadingGoal,
   setBookStatus,
+  updateBookNotes,
   watchMyBooks,
+  watchProfile,
 } from '../src/services/library.js';
+import { disableSharing, enableSharing, getShare, syncShare } from '../src/services/share.js';
+import { translationStore } from '../src/services/translationStore.js';
 
 // Livros como vêm de searchBooks()
 const HOBBIT = {
@@ -206,6 +211,91 @@ describe('lista da pessoa logada', () => {
     await expect(setBookStatus(alice.uid, { ...HOBBIT, id: 'ol:XYZ' }, { read: true })).rejects.toMatchObject({
       code: 'permission-denied',
     });
+  });
+
+  it('nota e anotações continuam depois de mudar o status; data de leitura marca e desmarca', async () => {
+    let lists = await watcher.until((l) => l.byId.has(HOBBIT.id));
+    let hobbit = lists.byId.get(HOBBIT.id);
+    expect(hobbit.read).toBe(true);
+
+    await updateBookNotes(alice.uid, HOBBIT.id, { rating: 5, notes: 'Releia no Natal.', readAt: new Date(2026, 2, 5, 12) });
+    lists = await watcher.until((l) => l.byId.get(HOBBIT.id)?.rating === 5);
+    expect(lists.byId.get(HOBBIT.id).readAt.getMonth()).toBe(2);
+
+    // relendo: "lendo agora" sem perder nada
+    await setBookStatus(alice.uid, lists.byId.get(HOBBIT.id), { reading: true }, lists.byId.get(HOBBIT.id));
+    lists = await watcher.until((l) => l.reading.length === 1);
+    hobbit = lists.byId.get(HOBBIT.id);
+    expect(hobbit).toMatchObject({ reading: true, read: true, rating: 5, notes: 'Releia no Natal.' });
+    expect(hobbit.readAt.getMonth()).toBe(2);
+
+    // desmarcou "lido": a data some; marcou de novo: data de hoje e sai de "lendo agora"
+    await setBookStatus(alice.uid, hobbit, { read: false }, hobbit);
+    lists = await watcher.until((l) => l.byId.get(HOBBIT.id)?.read === false);
+    expect(lists.byId.get(HOBBIT.id).readAt).toBeNull();
+    await setBookStatus(alice.uid, lists.byId.get(HOBBIT.id), { read: true }, lists.byId.get(HOBBIT.id));
+    lists = await watcher.until((l) => l.byId.get(HOBBIT.id)?.read === true && l.byId.get(HOBBIT.id)?.readAt);
+    hobbit = lists.byId.get(HOBBIT.id);
+    expect(hobbit.reading).toBe(false);
+    expect(hobbit.readAt.getFullYear()).toBe(new Date().getFullYear());
+    expect(hobbit).toMatchObject({ rating: 5, notes: 'Releia no Natal.' });
+
+    // nota inválida vira "sem nota"; anotação grande é cortada
+    await updateBookNotes(alice.uid, HOBBIT.id, { rating: 9, notes: 'x'.repeat(5000) });
+    lists = await watcher.until((l) => l.byId.get(HOBBIT.id)?.rating === null);
+    expect(lists.byId.get(HOBBIT.id).notes).toHaveLength(3000);
+  });
+
+  it('livro adicionado à mão', async () => {
+    const manual = { id: 'mn:Ab3dEf6hJk7mNp9q', title: 'Caderno de receitas da vó', authors: ['Dona Lurdes'], coverId: null };
+    await setBookStatus(alice.uid, manual, { owned: true }, null);
+    const lists = await watcher.until((l) => l.byId.has(manual.id));
+    expect(lists.byId.get(manual.id)).toMatchObject({ title: 'Caderno de receitas da vó', owned: true, coverId: null });
+    await removeBook(alice.uid, manual.id);
+    await watcher.until((l) => !l.byId.has(manual.id));
+  });
+
+  it('meta de leitura do ano no perfil', async () => {
+    const seen = [];
+    const stop = watchProfile(alice.uid, (p) => seen.push(p));
+    await saveReadingGoal(alice.uid, 24, 2026);
+    await expect.poll(() => seen.at(-1)).toMatchObject({ goal: 24, goalYear: 2026, shareId: null });
+    await saveReadingGoal(alice.uid, null);
+    await expect.poll(() => seen.at(-1)).toMatchObject({ goal: null, goalYear: null });
+    stop();
+  });
+
+  it('traduções guardadas na conta', async () => {
+    const store = translationStore(alice.uid);
+    expect(await store.get(HOBBIT.id)).toBeNull();
+    await store.set(HOBBIT.id, { source: 'abc', text: 'Bilbo era um hobbit.', from: 'en' });
+    expect(await store.get(HOBBIT.id)).toMatchObject({ source: 'abc', text: 'Bilbo era um hobbit.', from: 'en' });
+  });
+
+  it('lista de presentes: cria o link, acompanha os desejos e desativa', async () => {
+    const wishlist = [{ ...TORTO_ARADO, notes: 'segredo', rating: 4 }];
+    const shareId = await enableSharing(alice.uid, 'Alice', wishlist);
+    expect(shareId).toMatch(/^[A-Za-z0-9]{20}$/);
+
+    let shared = await getShare(shareId);
+    expect(shared.name).toBe('Alice');
+    expect(shared.books).toEqual([
+      { id: TORTO_ARADO.id, title: 'Torto Arado', authors: ['Itamar Vieira Junior'], coverId: 12369648, coverUrl: null },
+    ]);
+
+    await syncShare(alice.uid, shareId, 'Alice', [...wishlist, HOBBIT]);
+    shared = await getShare(shareId);
+    expect(shared.books.map((b) => b.id)).toEqual([TORTO_ARADO.id, HOBBIT.id]);
+
+    // quem recebe o link não precisa estar logado
+    await signOut(auth);
+    expect((await getShare(shareId)).books).toHaveLength(2);
+    alice = await loginAs('alice-google-id', 'alice@example.com');
+    watcher.stop(); // sair da conta encerra o acompanhamento da lista: começa outro
+    watcher = watch(alice.uid);
+
+    await disableSharing(alice.uid, shareId);
+    expect(await getShare(shareId)).toBeNull();
   });
 
   it('remover livro', async () => {

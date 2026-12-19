@@ -1,6 +1,21 @@
 # Minha Biblioteca
 
-Site de livros com login Google: biblioteca (adquiridos), lidos, lista de desejos e busca.
+Site de livros com login Google: biblioteca (adquiridos), lendo agora, lidos, lista de desejos e busca.
+Funciona como app no celular ("Adicionar à tela de início") e abre a estante mesmo sem internet.
+
+**O que dá para fazer**
+
+- **Biblioteca:** mural de capas (lidos coloridos, não lidos em cinza), procurar na estante,
+  ordenar por mais recentes, título ou autor, prateleira **Lendo agora** e **meta de leitura do ano**
+  (conta os livros com data "Terminei em" no ano).
+- **Ficha do livro:** Quero / Tenho / Lendo / Já li, **nota em estrelas**, **data em que terminou** e
+  **anotações** (salvam sozinhas), e **onde comprar** (Amazon e Estante Virtual) se ainda não tem.
+- **Desejos:** links de compra em cada livro e **lista de presentes**: um link só de leitura para a
+  família ver os desejos (sem login; mostra só título, autor e capa; dá para desativar).
+- **Buscar:** texto, gênero ou **ISBN**, **código de barras pela câmera** (diz na hora se você já tem
+  o livro) e **adicionar livro à mão** (capa desenhada com o título).
+- O mesmo livro não aparece duas vezes: um livro salvo pela Open Library é reconhecido quando aparece
+  pelo Google Books (e vice-versa), pelo título e sobrenome do autor.
 
 - **Busca:** [Open Library](https://openlibrary.org/developers/api) (grátis, sem chave) +
   [Google Books](https://developers.google.com/books) (grátis, com chave; opcional — sem a chave o site usa só a Open Library).
@@ -10,26 +25,34 @@ Site de livros com login Google: biblioteca (adquiridos), lidos, lista de desejo
 
 ```
 src/
-  App.jsx                 login → abas Biblioteca (#/), Desejos (#/desejos), Buscar (#/buscar)
-  pages/                  LibraryPage (mural de capas: lidos coloridos, não lidos em cinza),
-                          WishlistPage, SearchPage
-  components/             ficha do livro (BookSheet), botões Quero/Tenho/Já li, navegação,
-                          LibraryProvider (lista em tempo real + ações), avisos
+  App.jsx                 login → abas Biblioteca (#/), Desejos (#/desejos), Buscar (#/buscar);
+                          lista de presentes pública em #/presentes/{id} (não precisa de login)
+  pages/                  LibraryPage (mural, busca/ordem na estante, Lendo agora, meta do ano),
+                          WishlistPage, SearchPage, GiftListPage
+  components/             ficha do livro (BookSheet: nota, anotações, onde comprar), botões
+                          Quero/Tenho/Lendo/Já li, navegação, LibraryProvider (lista em tempo real +
+                          ações), avisos, ShareDialog, ScannerDialog, ManualBookDialog
+  lib/bookKeys.js         chave título + autor para reconhecer o mesmo livro nas duas APIs
+  lib/barcode.js          leitor de código de barras (o do navegador ou, no iPhone, um em WebAssembly)
   components/EditChecks.jsx modo "Editar": caixinhas Quero / Tenho / Já li por cima das capas (Biblioteca)
                           e em cada linha (Desejos); salvam na hora e a lista fica parada até "Concluir"
   hooks/                  useAuth, useHashTab, useBookSearch, useTheme, useEditMode
   components/LampPull.jsx cordinha de abajur que troca o tema: claro → céu → escuro (clique ou arraste)
-  styles.css              visual (papel e tinta; temas claro, céu #8EE0FF e escuro; fontes Newsreader + Inter)
+  styles.css              visual (papel e tinta; temas claro, céu #84b3ce e escuro; fontes Newsreader + Inter)
   config/firebase.js      inicializa Firebase (lê .env.local)
   services/books.js       junta as duas APIs: searchAll, getDetails, coverSrc
   services/openLibrary.js searchBooks, getBookDetails, coverUrl
   services/googleBooks.js searchGoogleBooks, getGoogleBookDetails, findPortugueseDescription
   services/translate.js   tradução automática da sinopse (MyMemory)
+  services/translationStore.js traduções guardadas na conta (valem em todos os aparelhos)
+  services/share.js       lista de presentes (shares/{id})
   services/auth.js        signInWithGoogle, logout, watchUser
-  services/library.js     watchMyBooks, setBookStatus, addToWishlist, markOwned, markRead, removeBook
+  services/library.js     watchMyBooks, setBookStatus, updateBookNotes, perfil (meta do ano), livro à mão
   services/bookStatus.js  regras do status (comprou → sai dos desejos etc.)
   data/genres.js          filtros de gênero (PT → subject da Open Library)
-firestore.rules           cada pessoa só acessa users/{uid}/books
+firestore.rules           cada pessoa só acessa users/{uid}/…; shares/{id} qualquer um lê pelo link
+vite.config.js            React + app instalável (vite-plugin-pwa: manifesto, ícones, modo offline)
+public/                   ícones do app (192, 512, maskable, apple-touch-icon)
 tests/                    *.test.js rodam com `npm test`; *.rules.test.js e *.emulator.test.js precisam dos emuladores
 ```
 
@@ -50,12 +73,18 @@ tests/                    *.test.js rodam com `npm test`; *.rules.test.js e *.em
   livro, adaptação em quadrinhos e outro idioma, tira o anúncio da edição e prefere o português do
   Brasil) → edição de
   Portugal → tradução automática do inglês com o [MyMemory](https://mymemory.translated.net)
-  (grátis, ~5 mil caracteres por dia por conexão; a tradução fica guardada no aparelho).
+  (grátis, ~5 mil caracteres por dia por conexão; a tradução fica guardada no aparelho e na conta,
+  então o mesmo livro não gasta o limite de novo em outro aparelho).
 
-Cada livro salvo é um documento `users/{uid}/books/{id}`, com `id` `ol:OL27482W` (Open Library) ou
-`gb:zyTCAlFPjgYC` (Google Books), e os campos
-`title, authors, coverId, coverUrl, editionKey, owned, read, wishlist, addedAt, updatedAt`.
-A capa sai do `coverId` (Open Library) ou do `coverUrl` (Google), sem chamar a API.
+Cada livro salvo é um documento `users/{uid}/books/{id}`, com `id` `ol:OL27482W` (Open Library),
+`gb:zyTCAlFPjgYC` (Google Books) ou `mn:…` (adicionado à mão), e os campos
+`title, authors, coverId, coverUrl, editionKey, owned, read, wishlist, reading, rating, notes, readAt,
+addedAt, updatedAt`. A capa sai do `coverId` (Open Library) ou do `coverUrl` (Google), sem chamar a API.
+
+Outros documentos: `users/{uid}` (meta do ano e o link de presentes ativo),
+`users/{uid}/translations/{id}` (sinopses traduzidas) e `shares/{id}` (lista de presentes pública:
+o primeiro nome, o ID da conta de quem criou, e título, autor e capa de cada desejo; o ID do link é
+aleatório, e ninguém consegue listar os links).
 
 ## Configurar o Firebase (uma vez)
 
@@ -83,6 +112,19 @@ A capa sai do `coverId` (Open Library) ou do `coverUrl` (Google), sem chamar a A
 Se o site for publicado fora do Firebase Hosting, adicione o domínio em
 **Authentication → Configurações → Domínios autorizados**.
 
+## Instalar como app
+
+- **Android (Chrome):** menu ⋮ → **Instalar app** (ou "Adicionar à tela inicial").
+- **iPhone (Safari):** botão Compartilhar → **Adicionar à Tela de Início**. O app instalado no iPhone
+  guarda o login separado do Safari, então é preciso entrar com o Google uma vez dentro dele.
+
+O app abre a estante sem internet (o site fica guardado pelo service worker e a lista pelo cache do
+Firestore). Buscar, traduzir e salvar mudanças precisam de internet; o que for marcado offline é
+enviado quando a conexão voltar. Versões novas são baixadas sozinhas e aparecem ao reabrir o app.
+
+O leitor de código de barras usa o do navegador quando existe (Chrome no Android). No iPhone ele baixa
+um leitor de ~1 MB só na primeira vez que a câmera abre. A câmera só funciona em `https` ou `localhost`.
+
 ## Comandos
 
 ```bash
@@ -91,7 +133,10 @@ npm run dev:emulators   # site local com login e banco de mentira (.env.emulator
 npm test                # testes da busca e das regras de status
 npm run test:emulators  # testa firestore.rules + login/lista de ponta a ponta nos emuladores
 npm run deploy          # build + publica site e regras no Firebase Hosting
+npm run build && npm run preview  # testa o build de produção (com service worker) em http://localhost:4173
 ```
+
+O service worker só existe no build de produção: em `npm run dev` o site não fica offline.
 
 Os comandos com `emulators` precisam de **Java 25 ou mais novo** (exigência do Firebase CLI 16).
 Sem Homebrew, instale o Temurin 25 pelo `.pkg` de <https://adoptium.net>.

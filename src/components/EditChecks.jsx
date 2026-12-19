@@ -1,4 +1,5 @@
 import { Icon } from './Icon.jsx';
+import { findSaved } from '../services/bookStatus.js';
 import { useLibrary } from './LibraryProvider.jsx';
 
 const CHECKS = [
@@ -14,7 +15,7 @@ const CHECKS = [
  */
 export function EditChecks({ book, variant = 'overlay', onChange }) {
   const { lists, update } = useLibrary();
-  const saved = lists.byId.get(book.id);
+  const saved = findSaved(lists, book);
 
   return (
     <div className={`edit-checks edit-checks--${variant}`} role="group" aria-label={`Listas de “${book.title}”`}>

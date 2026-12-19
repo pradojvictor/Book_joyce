@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { BookSheet } from './components/BookSheet.jsx';
 import { LibraryProvider } from './components/LibraryProvider.jsx';
 import { LoginScreen } from './components/LoginScreen.jsx';
@@ -6,12 +6,35 @@ import { BottomNav, TopBar } from './components/Navigation.jsx';
 import { ToastProvider } from './components/Toasts.jsx';
 import { useAuth } from './hooks/useAuth.js';
 import { useHashTab } from './hooks/useHashTab.js';
+import { GiftListPage } from './pages/GiftListPage.jsx';
 import { LibraryPage } from './pages/LibraryPage.jsx';
 import { SearchPage } from './pages/SearchPage.jsx';
 import { WishlistPage } from './pages/WishlistPage.jsx';
+import { shareIdFromHash } from './services/share.js';
+
+/** Link da lista de presentes (#/presentes/{id}) aberto agora, ou null. */
+function useGiftRoute() {
+  const [shareId, setShareId] = useState(() => shareIdFromHash());
+  useEffect(() => {
+    const onChange = () => setShareId(shareIdFromHash());
+    window.addEventListener('hashchange', onChange);
+    return () => window.removeEventListener('hashchange', onChange);
+  }, []);
+  return shareId;
+}
 
 export default function App() {
+  const shareId = useGiftRoute();
   const { user, loading } = useAuth();
+
+  // lista de presentes: aberta para quem tem o link, sem login
+  if (shareId) {
+    return (
+      <ToastProvider>
+        <GiftListPage shareId={shareId} />
+      </ToastProvider>
+    );
+  }
 
   if (loading) {
     return (

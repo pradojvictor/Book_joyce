@@ -1,8 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   bookKeys,
+  bookPageUrl,
+  buyLinks,
   coverSrc,
+  findByIsbn,
   getDetails,
+  isManualId,
+  normalizeIsbn,
   mergeResults,
   preferReadableLanguages,
   searchAll,
@@ -265,5 +270,86 @@ describe('coverSrc', () => {
       'https://books.google.com/books/content?id=a&fife=w400',
     );
     expect(coverSrc({})).toBeNull();
+  });
+});
+
+describe('normalizeIsbn', () => {
+  it('aceita ISBN-13 com ou sem traços e confere o dígito', () => {
+    expect(normalizeIsbn('978-85-359-1484-9')).toBe('9788535914849');
+    expect(normalizeIsbn('9788535914849')).toBe('9788535914849');
+    expect(normalizeIsbn('9788535914848')).toBeNull(); // dígito errado
+  });
+
+  it('converte ISBN-10 (inclusive com X) para ISBN-13', () => {
+    expect(normalizeIsbn('85-359-1484-6')).toBe('9788535914849');
+    expect(normalizeIsbn('85-359-1484-1')).toBeNull(); // dígito errado
+    expect(normalizeIsbn('043942089X')).toBe('9780439420891');
+    expect(normalizeIsbn('0439420891')).toBeNull();
+  });
+
+  it('código de barras que não é de livro não vale', () => {
+    expect(normalizeIsbn('7891000100103')).toBeNull(); // EAN de produto (não começa com 978/979)
+    expect(normalizeIsbn('')).toBeNull();
+    expect(normalizeIsbn(null)).toBeNull();
+  });
+});
+
+describe('findByIsbn', () => {
+  it('prefere a Open Library e completa a capa com a do Google', async () => {
+    const fetch = mockApis([
+      [isOl('/search.json'), { numFound: 1, docs: [{ key: '/works/OL1168083W', title: '1984', author_name: ['George Orwell'] }] }],
+      [isGb, { totalItems: 1, items: [{ id: 'orwell1984pt', volumeInfo: { title: '1984', imageLinks: { thumbnail: 'http://books.google.com/books/content?id=orwell1984pt&img=1' } } }] }],
+    ]);
+    const book = await findByIsbn('9788535914849');
+    expect(book).toMatchObject({ id: 'ol:OL1168083W', title: '1984' });
+    expect(book.coverUrl).toContain('books.google.com');
+    const olUrl = new URL(fetch.mock.calls.find(([u]) => String(u).includes('openlibrary'))[0]);
+    expect(olUrl.searchParams.get('q')).toBe('isbn:9788535914849');
+    expect(olUrl.searchParams.get('language')).toBeNull(); // qualquer idioma
+  });
+
+  it('só o Google conhece: usa o do Google; ninguém conhece: null', async () => {
+    mockApis([
+      [isOl('/search.json'), { numFound: 0, docs: [] }],
+      [isGb, { totalItems: 1, items: [{ id: 'soNoGoogle1', volumeInfo: { title: 'Livro raro' } }] }],
+    ]);
+    expect((await findByIsbn('9788535914849'))?.id).toBe('gb:soNoGoogle1');
+
+    mockApis([
+      [isOl('/search.json'), { numFound: 0, docs: [] }],
+      [isGb, { totalItems: 0 }],
+    ]);
+    expect(await findByIsbn('9788535914849')).toBeNull();
+  });
+
+  it('as duas fora do ar: erro (a tela oferece tentar de novo)', async () => {
+    mockApis([
+      [isOl('/search.json'), { status: 503 }],
+      [isGb, { status: 503 }],
+    ]);
+    await expect(findByIsbn('9788535914849')).rejects.toThrow();
+  });
+});
+
+describe('livro adicionado à mão', () => {
+  it('não busca nada fora e não tem link de fonte', async () => {
+    const fetch = mockApis([]);
+    expect(isManualId('mn:Ab3dEf6hJk7mNp9q')).toBe(true);
+    expect(isManualId('ol:OL1W')).toBe(false);
+    const d = await getDetails({ id: 'mn:Ab3dEf6hJk7mNp9q', title: 'Caderno da vó' });
+    expect(d).toMatchObject({ source: 'manual', description: '', subjects: [], pageUrl: null });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(sourceLabel('mn:Ab3dEf6hJk7mNp9q')).toBeNull();
+    expect(bookPageUrl('mn:Ab3dEf6hJk7mNp9q')).toBeNull();
+  });
+});
+
+describe('buyLinks', () => {
+  it('busca título + autor nas lojas', () => {
+    const links = buyLinks({ title: 'Torto Arado', authors: ['Itamar Vieira Junior'] });
+    expect(links.map((l) => l.label)).toEqual(['Amazon', 'Estante Virtual']);
+    expect(links[0].url).toBe('https://www.amazon.com.br/s?k=Torto%20Arado%20Itamar%20Vieira%20Junior&i=stripbooks');
+    expect(links[1].url).toBe('https://www.estantevirtual.com.br/busca?q=Torto%20Arado%20Itamar%20Vieira%20Junior');
+    expect(buyLinks({ title: 'A & B?' })[0].url).toContain('k=A%20%26%20B%3F&');
   });
 });

@@ -8,7 +8,7 @@ export const THEMES = ['light', 'sky', 'dark'];
 export const THEME_NAMES = { light: 'Claro', sky: 'Céu', dark: 'Escuro' };
 
 const STORAGE_KEY = 'tema';
-const BAR_COLORS = { light: '#f6f0e6', sky: '#8ee0ff', dark: '#1c1714' };
+const BAR_COLORS = { light: '#f6f0e6', sky: '#84b3ce', dark: '#1c1714' };
 const listeners = new Set();
 let fadeTimer;
 

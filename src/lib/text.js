@@ -20,7 +20,7 @@ export function authorsText(authors) {
 /**
  * Mensagem curta depois de mudar o status de um livro.
  * @param {{ title: string }} book
- * @param {Partial<{ owned: boolean, read: boolean, wishlist: boolean }>} patch
+ * @param {Partial<{ owned: boolean, read: boolean, wishlist: boolean, reading: boolean }>} patch
  * @param {object|null} next estado novo (null = saiu de todas as listas)
  */
 export function statusMessage(book, patch, next) {
@@ -32,6 +32,8 @@ export function statusMessage(book, patch, next) {
   if (patch.wishlist === false) return `${t} saiu da lista de desejos`;
   if (patch.read === true) return `${t} marcado como lido`;
   if (patch.read === false) return `${t} marcado como não lido`;
+  if (patch.reading === true) return `${t} está em “Lendo agora”`;
+  if (patch.reading === false) return `${t} saiu de “Lendo agora”`;
   return `${t} atualizado`;
 }
 

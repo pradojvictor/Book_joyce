@@ -132,3 +132,36 @@ describe('translateDescription (com cache no aparelho)', () => {
     expect(await translateDescription('ol:OL1W', 'Hi.')).toBe('[pt] Hi.');
   });
 });
+
+describe('translateDescription (com cópia na conta)', () => {
+  const store = (saved = null) => ({
+    get: vi.fn(async () => saved),
+    set: vi.fn(async () => {}),
+  });
+
+  it('usa a tradução guardada na conta (de outro aparelho) sem chamar o tradutor', async () => {
+    const fetch = mockTranslator();
+    const first = store();
+    await translateDescription('ol:OL9W', 'A tale.', { store: first });
+    const saved = first.set.mock.calls[0][1];
+    expect(saved).toMatchObject({ text: '[pt] A tale.', from: 'en' });
+
+    localStorage.clear(); // "outro aparelho"
+    const other = store(saved);
+    expect(await translateDescription('ol:OL9W', 'A tale.', { store: other })).toBe('[pt] A tale.');
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(getCachedTranslation('ol:OL9W', 'A tale.')).toBe('[pt] A tale.'); // e guarda neste aparelho
+  });
+
+  it('cópia da conta de outra sinopse não vale; conta fora do ar não atrapalha', async () => {
+    const fetch = mockTranslator();
+    const old = store({ source: 'outra', text: 'velha' });
+    expect(await translateDescription('ol:OL9W', 'New tale.', { store: old })).toBe('[pt] New tale.');
+
+    localStorage.clear();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const broken = { get: vi.fn(async () => { throw new Error('offline'); }), set: vi.fn(async () => { throw new Error('offline'); }) };
+    expect(await translateDescription('ol:OL9W', 'Other tale.', { store: broken })).toBe('[pt] Other tale.');
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+});

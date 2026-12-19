@@ -1,9 +1,19 @@
 rules_version = '2';
 
-// Cada pessoa só lê e escreve a própria lista: users/{uid}/books/{bookId}.
+// Cada pessoa só lê e escreve o que é dela, em users/{uid}:
+//   users/{uid}                        perfil (meta de leitura do ano, link da lista de presentes)
+//   users/{uid}/books/{bookId}         a lista de livros
+//   users/{uid}/translations/{bookId}  traduções de sinopse já feitas
+// A única coisa pública é shares/{shareId}: a lista de presentes de quem criou o link,
+// que qualquer pessoa com o link lê (mas não lista nem altera).
 // Todo o resto do banco fica fechado (nada aqui libera outro caminho).
 service cloud.firestore {
   match /databases/{database}/documents {
+
+    match /users/{uid} {
+      allow read: if isOwner(uid);
+      allow create, update: if isOwner(uid) && validProfile(request.resource.data);
+    }
 
     match /users/{uid}/books/{bookId} {
       allow read, delete: if isOwner(uid);
@@ -12,18 +22,43 @@ service cloud.firestore {
         && validBook(request.resource.data);
     }
 
+    match /users/{uid}/translations/{bookId} {
+      allow read, delete: if isOwner(uid);
+      allow create, update: if isOwner(uid)
+        && validBookId(bookId)
+        && validTranslation(request.resource.data);
+    }
+
+    match /shares/{shareId} {
+      // só quem tem o link (o ID é aleatório); "list" fica fechado: não dá para achar as listas
+      allow get: if true;
+      allow create: if request.auth != null
+        && shareId.matches('^[A-Za-z0-9]{20}$')
+        && request.resource.data.owner == request.auth.uid
+        && validShare(request.resource.data);
+      allow update: if request.auth != null
+        && resource.data.owner == request.auth.uid
+        && request.resource.data.owner == request.auth.uid
+        && validShare(request.resource.data);
+      allow delete: if request.auth != null && resource.data.owner == request.auth.uid;
+    }
+
     function isOwner(uid) {
       return request.auth != null && request.auth.uid == uid;
     }
 
-    // "ol:OL27482W" (obra da Open Library) ou "gb:zyTCAlFPjgYC" (livro do Google Books).
+    // "ol:OL27482W" (obra da Open Library), "gb:zyTCAlFPjgYC" (livro do Google Books)
+    // ou "mn:…" (livro adicionado à mão).
     function validBookId(bookId) {
-      return bookId.matches('^ol:OL[0-9]+W$') || bookId.matches('^gb:[A-Za-z0-9_-]{6,24}$');
+      return bookId.matches('^ol:OL[0-9]+W$')
+        || bookId.matches('^gb:[A-Za-z0-9_-]{6,24}$')
+        || bookId.matches('^mn:[A-Za-z0-9]{12,24}$');
     }
 
     function validBook(b) {
       return b.keys().hasOnly(['title', 'authors', 'coverId', 'coverUrl', 'editionKey',
-                               'owned', 'read', 'wishlist', 'addedAt', 'updatedAt'])
+                               'owned', 'read', 'wishlist', 'reading',
+                               'rating', 'notes', 'readAt', 'addedAt', 'updatedAt'])
         && b.keys().hasAll(['title', 'authors', 'coverId', 'editionKey',
                             'owned', 'read', 'wishlist', 'addedAt', 'updatedAt'])
         && b.title is string && b.title.size() > 0 && b.title.size() <= 500
@@ -35,12 +70,43 @@ service cloud.firestore {
                 && b.coverUrl.matches('^https://books[.]google[.]com/books/[^ ]+$')))
         && (b.editionKey == null || (b.editionKey is string && b.editionKey.matches('^OL[0-9]+M$')))
         && b.owned is bool && b.read is bool && b.wishlist is bool
+        // lendo agora (opcional; livros salvos antes não têm o campo)
+        && (!('reading' in b) || b.reading is bool)
         // em pelo menos uma lista (senão o documento deve ser apagado)
-        && (b.owned || b.read || b.wishlist)
+        && (b.owned || b.read || b.wishlist || b.get('reading', false) == true)
         // comprado não fica na lista de desejos
         && !(b.owned && b.wishlist)
+        // nota de 1 a 5, anotações e a data em que terminou de ler
+        && (!('rating' in b) || b.rating == null || (b.rating is int && b.rating >= 1 && b.rating <= 5))
+        && (!('notes' in b) || (b.notes is string && b.notes.size() <= 3000))
+        && (!('readAt' in b) || b.readAt == null || b.readAt is timestamp)
         && b.addedAt is timestamp
         && b.updatedAt == request.time;
+    }
+
+    function validProfile(p) {
+      return p.keys().hasOnly(['goal', 'goalYear', 'shareId', 'updatedAt'])
+        && (!('goal' in p) || p.goal == null || (p.goal is int && p.goal >= 1 && p.goal <= 1000))
+        && (!('goalYear' in p) || p.goalYear == null || (p.goalYear is int && p.goalYear >= 2000 && p.goalYear <= 2100))
+        && (!('shareId' in p) || p.shareId == null || (p.shareId is string && p.shareId.matches('^[A-Za-z0-9]{20}$')))
+        && p.updatedAt == request.time;
+    }
+
+    function validTranslation(t) {
+      return t.keys().hasOnly(['source', 'text', 'from', 'updatedAt'])
+        && t.source is string && t.source.size() <= 16
+        && t.text is string && t.text.size() > 0 && t.text.size() <= 20000
+        && t.from is string && t.from.size() <= 8
+        && t.updatedAt == request.time;
+    }
+
+    // Lista de presentes: só o primeiro nome e o básico de cada livro (título, autor, capa).
+    function validShare(s) {
+      return s.keys().hasOnly(['owner', 'name', 'books', 'updatedAt'])
+        && s.owner is string
+        && s.name is string && s.name.size() <= 60
+        && s.books is list && s.books.size() <= 300
+        && s.updatedAt == request.time;
     }
   }
 }

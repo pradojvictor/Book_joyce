@@ -1,7 +1,10 @@
+import { useState } from 'react';
 import { BookCover } from '../components/BookCover.jsx';
+import { BuyLinks } from '../components/BookSheet.jsx';
 import { EditBar, EditChecks, EditToggle } from '../components/EditChecks.jsx';
 import { Icon } from '../components/Icon.jsx';
 import { useLibrary } from '../components/LibraryProvider.jsx';
+import { ShareDialog } from '../components/ShareDialog.jsx';
 import { useEditMode } from '../hooks/useEditMode.js';
 import { authorsText, plural } from '../lib/text.js';
 
@@ -12,9 +15,10 @@ const dateFormat = {
 };
 
 export function WishlistPage({ hidden, onOpenBook }) {
-  const { lists, loading, update } = useLibrary();
+  const { lists, loading, update, profile } = useLibrary();
   const books = lists.wishlist;
   const edit = useEditMode(books, { hidden });
+  const [sharing, setSharing] = useState(false);
 
   return (
     <section className="page page--light" hidden={hidden} aria-labelledby="wishlist-title">
@@ -24,6 +28,16 @@ export function WishlistPage({ hidden, onOpenBook }) {
           <div className="page-header__row">
             <p className="page-header__sub">{plural(books.length, 'livro', 'livros')} na espera</p>
             <EditToggle edit={edit} />
+            {!edit.editing && (
+              <button
+                type="button"
+                className={`btn btn--ghost btn--small share-toggle${profile.shareId ? ' is-on' : ''}`}
+                onClick={() => setSharing(true)}
+              >
+                <Icon name="gift" size={16} />
+                {profile.shareId ? 'Lista de presentes' : 'Compartilhar'}
+              </button>
+            )}
           </div>
         )}
       </header>
@@ -73,6 +87,7 @@ export function WishlistPage({ hidden, onOpenBook }) {
                 <button type="button" className="wish__main" onClick={() => onOpenBook(book)}>
                   {info}
                 </button>
+                <BuyLinks book={shown} className="wish__buy" />
                 <div className="wish__actions">
                   <button type="button" className="btn btn--small" onClick={() => update(book, { owned: true })}>
                     <Icon name="bag" size={16} />
@@ -95,6 +110,7 @@ export function WishlistPage({ hidden, onOpenBook }) {
       )}
 
       {edit.editing && !hidden && <EditBar onDone={edit.finish} />}
+      <ShareDialog open={sharing && !hidden} onClose={() => setSharing(false)} />
     </section>
   );
 }
